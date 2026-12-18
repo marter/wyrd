@@ -132,6 +132,38 @@ test('empty hand auto-passes', () => {
   assert.strictEqual(s.turn, 1);                 // B keeps going
 });
 
+test('decide() does not touch the game and matches chooseAction', () => {
+  const s = Engine.newGame({ seed: 11, names: ['A', 'B'] });
+  const before = JSON.stringify(s);
+  const d = Ai.decide(s, s.turn);
+  assert.strictEqual(JSON.stringify(s), before);
+  assert.deepStrictEqual(Ai.chooseAction(s, s.turn), d.action);
+  assert.ok(d.kind === 'action' && d.reason);
+});
+
+test('auto-play passes when already ahead of a passed opponent, and says why', () => {
+  const s = stage();
+  put(s, 0, 'melee', 'brute');
+  give(s, 0, 'ballista'); give(s, 1, 'ballista');
+  s.players[1].passed = true;
+  const d = Ai.decide(s, 0);
+  assert.deepStrictEqual(d.action, { type: 'pass' });
+  assert.match(d.reason, /already passed/);
+});
+
+test('auto-play revives the strongest non-hero for a pending medic', () => {
+  const s = stage();
+  s.players[0].graveyard.push(Cards.make('brute'), Cards.make('kael'), Cards.make('harpy'));
+  const m = give(s, 0, 'field_medic');
+  give(s, 0, 'ballista'); give(s, 1, 'ballista');
+  Engine.act(s, { type: 'play', card: m.uid });
+  const d = Ai.decide(s, 0);
+  assert.strictEqual(d.kind, 'medic');
+  assert.strictEqual(Cards.get(d.card.id).name, 'Antlered Brute');
+  Ai.apply(s, 0, d);
+  assert.strictEqual(s.pending, null);
+});
+
 test('150 AI-vs-AI games all finish without errors', () => {
   const lens = [];
   for (let seed = 1; seed <= 150; seed++) {
@@ -143,7 +175,10 @@ test('150 AI-vs-AI games all finish without errors', () => {
     while (s.phase !== 'gameOver') {
       if (++steps > 500) throw new Error(`seed ${seed} did not terminate`);
       if (s.phase === 'roundOver') { Engine.nextRound(s); continue; }
-      Ai.takeTurn(s, s.pending ? s.pending.player : s.turn);
+      const p = s.pending ? s.pending.player : s.turn;
+      const d = Ai.decide(s, p);
+      assert.ok(d.reason && d.reason.length > 5, 'every decision explains itself');
+      Ai.apply(s, p, d);
     }
     assert.ok(s.winner === -1 || s.players[s.winner].lives > 0);
     lens.push(s.round);

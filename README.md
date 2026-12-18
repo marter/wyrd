@@ -18,6 +18,10 @@ setting, cards, factions and art are original.
 
 On a touch screen, tap a card once to read it and again to play it.
 
+**Auto-play:** the 🤖 Auto button lets the computer play your turns. Before each move it shows
+the card it picked and why (pass, play the cheapest winning card, revive the best unit, ...).
+Turn it off at any time to take back control.
+
 ## Develop
 
 No build step: open `index.html` in a browser.

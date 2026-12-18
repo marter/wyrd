@@ -3,6 +3,7 @@
   const E = Engine, C = Cards;
   const ME = 0, OPP = 1;
   const AI_DELAY = 850;
+  const AUTO_DELAY = 1500; // long enough to read why auto-play chose its move
 
   const ROW_ICON = { melee: '⚔️', ranged: '🏹', siege: '🏰' };
   const ABILITY_BADGE = { spy: '🕵️', medic: '✚', bond: '🔗', morale: '▲' };
@@ -15,6 +16,10 @@
   let armed = null;    // touch only: uid of the card that has been previewed once
   let seen = new Set();   // card uids already drawn once (so only new ones animate in)
   let lastScores = {};    // "side-row" -> last rendered row score (for the bump animation)
+  let auto = false;       // auto-play: the AI plays the human's turns too
+  let autoTimer = null;
+  let nextTimer = null;   // auto-advances the round-over screen
+  let overlayMode = null; // 'start' | 'medic' | 'round' | null
 
   const $ = (sel) => document.querySelector(sel);
   function h(tag, cls, text) {
@@ -75,7 +80,7 @@
 
   // ---------- rendering ----------
   function myTurn() {
-    return state.phase === 'playing' && state.turn === ME && !state.pending;
+    return !auto && state.phase === 'playing' && state.turn === ME && !state.pending;
   }
 
   function render() {
@@ -86,10 +91,12 @@
     const canAct = myTurn();
     $('#pass-btn').disabled = !canAct;
     $('#hand').classList.toggle('waiting', !canAct);
+    renderAuto();
 
     let status = '';
     if (state.phase === 'playing') {
       status =
+        auto && state.turn === ME ? 'Auto-play is on…' :
         state.pending && state.pending.player === ME ? 'Choose a unit to revive…' :
         state.turn === ME ? (selected ? 'Choose a row for the horn' : 'Your turn') :
         'Opponent is thinking…';
@@ -195,7 +202,7 @@
     ov.replaceChildren(modal);
     ov.hidden = false;
   }
-  const hideOverlay = () => { $('#overlay').hidden = true; };
+  const hideOverlay = () => { overlayMode = null; $('#overlay').hidden = true; };
 
   function startScreen() {
     const choices = h('div', 'choices');
@@ -205,6 +212,7 @@
       c.addEventListener('click', () => startGame(key));
       choices.append(c);
     });
+    overlayMode = 'start';
     showOverlay(
       h('h1', '', 'WYRD'),
       h('p', '', 'Win two of three rounds by out-scoring your opponent across three rows. Pick your deck:'),
@@ -221,6 +229,7 @@
     });
     const skip = h('button', 'ghost', 'Revive nothing');
     skip.addEventListener('click', () => resolveMedic(null));
+    overlayMode = 'medic';
     showOverlay(h('h1', '', 'MEDIC'), h('p', '', 'Pick a unit to bring back from your graveyard.'), picker, skip);
   }
 
@@ -232,6 +241,7 @@
     else title = lr.winner === ME ? 'ROUND WON' : lr.winner === OPP ? 'ROUND LOST' : 'ROUND DRAWN';
     const btn = h('button', '', over ? 'Play again' : 'Next round');
     btn.addEventListener('click', () => {
+      clearTimeout(nextTimer);
       if (over) return startScreen();
       hideOverlay();
       E.nextRound(state);
@@ -240,7 +250,12 @@
     });
     const score = h('div', 'big');
     score.innerHTML = `You <b>${lr.totals[ME]}</b> &nbsp;—&nbsp; <b>${lr.totals[OPP]}</b> Opponent`;
-    showOverlay(h('h1', '', title), h('p', '', `Round ${lr.round}`), score, btn);
+    const parts = [h('h1', '', title), h('p', '', `Round ${lr.round}`), score, btn];
+    if (auto && !over) parts.splice(3, 0, h('p', '', 'Auto-play continues in a moment…'));
+    overlayMode = 'round';
+    showOverlay(...parts);
+    clearTimeout(nextTimer);
+    if (auto && !over) nextTimer = setTimeout(() => btn.click(), 3000);
   }
 
   // ---------- flow ----------
@@ -248,6 +263,7 @@
     const other = faction === 'north' ? 'monsters' : 'north';
     state = E.newGame({ factions: [faction, other], names: ['You', 'Opponent'] });
     selected = null; armed = null;
+    clearTimeout(autoTimer); clearTimeout(nextTimer);
     seen = new Set(); lastScores = {};
     Object.keys(lastTotals).forEach((k) => delete lastTotals[k]);
     clearPreview();
@@ -293,6 +309,7 @@
   // Decide what happens next: overlay, AI move, or wait for the human.
   function afterChange() {
     if (state.phase !== 'playing') return setTimeout(roundOverlay, 600);
+    if (auto && state.turn === ME) return scheduleAuto(); // also covers a pending medic choice
     if (state.pending && state.pending.player === ME) return medicPicker();
     if (state.turn === OPP) setTimeout(aiStep, AI_DELAY);
   }
@@ -303,6 +320,56 @@
     render();
     afterChange();
   }
+
+  // Auto-play: work out the move first and show why, then play it after a short pause.
+  function scheduleAuto() {
+    clearTimeout(autoTimer);
+    const decision = Ai.decide(state, ME);
+    showDecision(decision);
+    autoTimer = setTimeout(() => {
+      if (!auto || state.phase !== 'playing' || state.turn !== ME) return;
+      Ai.apply(state, ME, decision);
+      state.log.push('🤖 ' + decision.reason);
+      render();
+      afterChange();
+    }, AUTO_DELAY);
+  }
+
+  function showDecision(d) {
+    const box = $('#preview');
+    box.classList.remove('empty');
+    const pv = h('div', 'pv');
+    if (d.card) {
+      const wrap = h('div', 'cardwrap');
+      wrap.append(cardEl({ uid: -1, id: d.card.id }, undefined, { still: true }));
+      pv.append(wrap);
+    }
+    const text = h('div', 'txt');
+    text.append(h('h3', '', '🤖 Auto-play'), h('p', '', d.reason));
+    pv.append(text);
+    box.replaceChildren(pv);
+  }
+
+  function renderAuto() {
+    const btn = $('#auto-btn');
+    btn.textContent = `🤖 Auto: ${auto ? 'on' : 'off'}`;
+    btn.classList.toggle('on', auto);
+    btn.setAttribute('aria-pressed', String(auto));
+  }
+
+  $('#auto-btn').addEventListener('click', () => {
+    auto = !auto;
+    clearTimeout(autoTimer); clearTimeout(nextTimer);
+    selected = null; armed = null;
+    renderAuto();
+    if (!state) return; // still on the start screen
+    if (!auto) clearPreview();
+    if (overlayMode === 'medic' && auto) hideOverlay(); // auto-play will pick the revive itself
+    render();
+    if (overlayMode === 'start') return;
+    if (state.phase !== 'playing') roundOverlay(); // refresh the countdown line
+    else afterChange();
+  });
 
   $('#pass-btn').addEventListener('click', () => {
     if (!myTurn()) return;
