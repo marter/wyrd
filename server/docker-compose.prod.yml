@@ -1,0 +1,33 @@
+# Production compose for the Wyrd game server. deploy-server.sh uploads this as /srv/wyrd-server/docker-compose.yml
+# next to cards.js, engine.js and server/ (the Docker build context is that directory).
+# A unique `name:` keeps `--remove-orphans` from touching the other apps' containers.
+name: wyrd-server
+
+services:
+  wyrd-server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: wyrd-server:latest
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.25
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      PORT: "8787"
+      ALLOWED_ORIGINS: "https://wyrd.martinteran.me"
+      TRUST_PROXY: "1" # only safe because nothing but Caddy can reach this container
+      NODE_OPTIONS: "--max-old-space-size=96"
+    # no `ports:` - only Caddy talks to it, over the shared `web` network
+    networks:
+      web:
+        aliases: [wyrd-server]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+networks:
+  web:
+    external: true

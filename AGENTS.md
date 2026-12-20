@@ -40,8 +40,8 @@ Caddyfile and Caddy compose live in the **marter/fake-sportsbook** repo under `d
 them needs a PR there (protected `main`), and merging redeploys every site on the box. See
 `~/Development/NEW-APP-HANDOFF.md`.
 
-## Online play status
-The server in `server/` is built and tested locally but **not deployed**. Until it is, the live site
-shows a "server offline" message for online play. Plan: own compose at `/srv/wyrd-server` on the `web`
-network (service `wyrd-server`, port 8787, 128 MB cap), and a `handle /ws` proxy block in the Caddyfile.
-See `server/DEPLOY.md`. Rooms are in memory: redeploying the server ends games in progress.
+## Online play
+Live: the game server in `server/` runs as its own compose project on the box (`/srv/wyrd-server`, `web` network,
+service `wyrd-server`, 128 MB cap) and Caddy proxies `wyrd.martinteran.me/ws` to it (route lives in fake-sportsbook).
+Update it with `server/deploy-server.sh` (runs tests, builds on the box, waits for healthy). Rooms are in memory, so
+redeploying ends games in progress. Details, verify steps and the Caddy bind-mount gotcha: `server/DEPLOY.md`.
