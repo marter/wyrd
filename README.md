@@ -54,41 +54,123 @@ On a touch screen, tap a card once to read it and again to play it.
 
 **Auto-play:** the 🤖 Auto button lets the computer play your turns. Before each move it shows
 the card it picked and why (pass, play the cheapest winning card, revive the best unit, ...).
-Turn it off at any time to take back control.
+Turn it off at any time to take back control. Auto-play always uses the strongest ("hard") AI so you
+see the best decisions; the difficulty you chose only controls your opponent.
+
+**Hint:** the 💡 Hint button (next to Auto, on your turn or while choosing a unit to revive) asks the
+strongest AI what it would do and shows the move with a plain-English reason, *without playing it*.
+The suggested card pulses in your hand (for a pass the Pass button pulses; for a leader the leader button
+and, if it needs one, the target row; for a revive the unit in the picker). Click **Play it** in the hint
+panel or just play yourself; the hint disappears as soon as the game state changes. Hints always use the hard
+level whatever the opponent's difficulty, are not counted for anything, and are off in online games.
+
+### Difficulty
+
+Pick **Easy / Normal / Hard** on the leader screen (remembered). It only changes the opponent, which is shown
+as "Opponent · Hard" in its panel.
+
+- **Easy** — greedy and forgiving: throws its strongest card at the problem, passes early, never uses its
+  leader and never bluffs.
+- **Normal** — the classic heuristic: plays the cheapest card that improves the position, saves heroes, passes
+  when well ahead and uses its leader when it clearly pays off.
+- **Hard** — plans: it samples what you could be holding (from public information only: what has been played,
+  the faction's deck and hand sizes), tries every sensible move on those worlds, plays the round out with a
+  fast model of you and scores where that leaves the *game* (lives, cards in hand, leader). That is why it can
+  give up a round on purpose, hold heroes and weather until they matter, and pass while ahead.
+
+### Playing online (2 players)
+
+Choose **🌐 Play online** on the first screen, then your house and leader (your custom deck is used), type a
+name (remembered, up to 20 characters) and either:
+
+- **Create room** — you get a 4-character code, a copy button and an invite link (`?room=CODE`, which opens
+  the game with the join already filled in). Wait for your friend; Cancel closes the room.
+- **Join with code** — type the code from your friend.
+
+The server is authoritative and sends each player only what they may see: you never get the opponent's hand
+or either deck, just counts. Between rounds both players press **Ready** (or the next round starts after about
+15 s); after the game, **Rematch** needs both. The emote button (💬) sends a quick "GG" / "Nice!" bubble. If your
+connection drops the game reconnects by itself, a refresh resumes the match, and if your opponent stays away for
+90 s you can **Claim win**. **Leave** (with a confirmation) ends the match for both. Hints, auto-play and
+difficulty are off online.
+
+Where the server lives: on the deployed site the client connects to `wss://<host>/ws`; from `file://` or
+`localhost` it connects to `ws://localhost:8787`. Add `?server=ws://localhost:8799` (only `ws:` / `wss:`
+are accepted) to point it somewhere else. If nothing answers within about 6 s the game says online play is
+unavailable and you can still play the computer.
+
+To run the server locally:
+
+```
+cd server && npm install && npm start      # listens on :8787 (PORT=8799 npm start to change it)
+```
+
+then open `index.html` in two browser windows and play. `file://` pages are allowed by the default
+`ALLOWED_ORIGINS`. The wire protocol is in `server/PROTOCOL.md`; putting it on the shared box is described in
+`server/DEPLOY.md`.
 
 ## Develop
 
-No build step: open `index.html` in a browser.
+No build step: open `index.html` in a browser (online play additionally needs the server, see above).
 
 ```
 node test.js         # rules engine tests + 150 AI-vs-AI games
 node test-content.js # factions, rally, leaders, deck building, fuzzing, win-rate matrix
 node test-art.js     # every card has well-formed art
 node test-sound.js   # the synth, with a fake AudioContext
-./deploy.sh      # test, then upload to the shared server
+node test-net.js     # browser net client vs a fake socket (and the real server if server/node_modules exists)
+WYRD_QUICK=1 node test-ai.js    # the three AI levels
+(cd server && npm install && npm test)   # server tests
+./deploy.sh      # test, then upload the static client (not server/, tests, previews) to the shared server
 ```
 
 - `cards.js` — cards, decks, collections, leaders and deck validation (add a card with one line)
 - `engine.js` — rules; pure functions, no DOM
-- `ai.js` — the opponent
+- `ai.js` — the opponent: `Ai.decide(state, p, {level})` (plan a move + reason, no side effects), `Ai.apply`,
+  `Ai.takeTurn`, `Ai.LEVELS`
+- `net.js` — browser client for the game server (`Net.connect`, `Net.hydrate`, saved session); also loads in Node
+- `server/` — the authoritative WebSocket server (reuses `cards.js` and `engine.js`)
 - `art.js` — original inline-SVG card art (`Art.svg(id)`); `art-preview.html` shows all of it
 - `sound.js` — synthesized sound effects (`Sound.play(name)`); `sound-preview.html` plays them
 - `ui.js`, `style.css`, `index.html` — the browser front end
 
-### UI structure (for the next pass)
+### UI structure (for contributors)
 
-`ui.js` is one script with these parts: setup flow (`factionStep` → `leaderStep` → `deckBuilder`,
-`pickOpponent()`), rendering (`render()` redraws everything from `state`), the controller `ctl`
-(the only code that mutates `state`) with `commit(before)` (sounds + render + what-happens-next),
-and the flow (`afterChange`, `aiStep`, `scheduleAuto`). `window.WyrdUI` exposes `getState()`,
-`startGame(faction, leader, rival?)` and `pickOpponent()` for tests and later features.
-- *Hint button:* call `Ai.decide(state, 0)` and show it with `showDecision(decision)`.
-- *Difficulty:* pass `{ level }` to the `Ai.takeTurn` / `Ai.decide` calls in `aiStep` and `scheduleAuto`
-  and add the choice to `pickOpponent()` / the setup steps.
-- *Online:* replace `ctl` with a controller that sends actions over a socket and feeds the server's
-  redacted view to `commit()`; `render()` only needs counts for the opponent's `hand` / `deck`.
+`ui.js` is one script with these parts: setup flow (`factionStep` → `leaderStep` → `deckBuilder`; the leader step
+has the difficulty selector locally and the name / create / join buttons online; `pickOpponent()` is the single
+place that picks the computer's faction, leader and level), rendering (`render()` redraws everything from `state`),
+the controllers, hints, the flow, and the online lobby.
+
+**Controllers.** `ctl` is either the `LocalController` (engine + computer) or the `RemoteController` (a `Net`
+client), and controllers are the only code that changes `state`. Both have `act(action)`, `medic(uid)`,
+`nextRound()` and `next()` (what happens after a change); `async` tells `humanAct()` whether the change has
+already happened:
+
+- *Local:* `act` calls `Engine.act` right away, then `commit(before)` plays the sounds, renders and calls
+  `ctl.next()` (`afterChangeLocal`: round overlay, medic picker, or `aiStep` which calls
+  `Ai.takeTurn(state, OPP, { level })` after a short delay).
+- *Remote:* `act` sends `net.action(...)` and waits. The server answers with the redacted view, which
+  `Net.hydrate` turns into an engine-shaped state; `onRemoteState` then does the same before/after
+  `commit()` (so sounds still work) and `afterChangeRemote` shows the round / game-over overlay (Ready, Rematch,
+  countdown from `wait.readyMs`) or the medic picker. `ME` is a variable (the seat the server assigned), opponent
+  hands and both decks are placeholder cards (`{uid < 0, id: null, hidden: true}`) that are only ever counted,
+  never looked up.
+
+`commit(before, opts)` is the hand-off for both: it diffs `snap(before)` and `snap(state)` for sounds, redraws
+and asks the controller what comes next. `showDecision(decision, opts)` renders an AI decision in the preview
+panel (hints and auto-play), `humanAct(action)` and `resolveMedic(uid)` are what clicks call. Online UI lives in
+the last section (`beginOnline`, `resumeOnline`, `lobbyScreen`, `joinScreen`, `onRemoteState`, banners, emotes).
+`window.WyrdUI` exposes `getState()`, `startGame(faction, leader, rival?)` (rival may carry a `level`),
+`pickOpponent()`, `getHint()`, `getLevel()`, `getMode()`, `getSeat()` for tests.
+
+Browser storage: `wyrd.setup` (faction, leaders, level) and `wyrd.decks` and `wyrd.name` in `localStorage`;
+the online session `{code, token, seat}` in `sessionStorage` (per tab, so a refresh resumes the match).
 
 ## Hosting
 
 Static files, served by the shared Caddy on the `martinteran-server` Lightsail box from
-`/srv/wyrd`. The Caddy config lives in the fake-sportsbook repo under `deploy/caddy/`.
+`/srv/wyrd`. The Caddy config lives in the fake-sportsbook repo under `deploy/caddy/`. `./deploy.sh` uploads the
+client (including `net.js`) and leaves out `server/`, the tests, the `*-preview.html` pages and the docs.
+
+Online play needs the game server running next to Caddy and `/ws` proxied to it; until that is done the deployed
+game shows "online play isn't available right now". See `server/DEPLOY.md` for the steps.

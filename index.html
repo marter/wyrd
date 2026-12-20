@@ -27,7 +27,10 @@
         </div>
       </div>
       <div id="controls">
-        <button id="auto-btn" class="ghost" type="button" aria-pressed="false">🤖 Auto: off</button>
+        <button id="hint-btn" class="ghost" type="button" aria-pressed="false" aria-label="Hint: show the best move without playing it"><span class="ico" aria-hidden="true">💡</span><span class="lbl">Hint</span></button>
+        <button id="auto-btn" class="ghost" type="button" aria-pressed="false" aria-label="Auto-play"><span class="ico" aria-hidden="true">🤖</span><span class="lbl">Auto: off</span></button>
+        <button id="emote-btn" class="ghost" type="button" aria-label="Send an emote" aria-haspopup="true"><span class="ico" aria-hidden="true">💬</span><span class="lbl">Emote</span></button>
+        <button id="leave-btn" class="ghost" type="button" aria-label="Leave the match"><span class="ico" aria-hidden="true">🚪</span><span class="lbl">Leave</span></button>
         <button id="pass-btn" type="button">Pass</button>
       </div>
     </aside>
@@ -37,12 +40,16 @@
     </main>
   </div>
   <div id="overlay" hidden></div>
+  <div id="banner" role="status" aria-live="polite" hidden></div>
+  <div id="emotes" role="group" aria-label="Emotes" hidden></div>
+  <div id="dialog" hidden></div>
 
   <script src="cards.js"></script>
   <script src="art.js"></script>
   <script src="sound.js"></script>
   <script src="engine.js"></script>
   <script src="ai.js"></script>
+  <script src="net.js"></script>
   <script src="ui.js"></script>
 </body>
 </html>

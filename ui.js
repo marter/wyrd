@@ -1,16 +1,19 @@
-// Browser UI. Player 0 is the human, player 1 is the AI.
+// Browser UI. `ME` is the human's seat (0 against the computer, 0 or 1 online), `OPP` the other one.
 //
 // Layout of this file (so later passes know where to plug in):
-//   storage ........ remembered faction / leader / custom decks (localStorage, always optional)
+//   storage ........ remembered faction / leader / level / name / custom decks (localStorage, optional)
 //   sound .......... sfx(), soundEvents() (state diff -> sounds), weather ambience
 //   cards & preview  cardEl() uses Art.svg, showPreview(), leader previews
 //   rendering ...... board, hand, panels (with the leader button), log
-//   setup flow ..... faction -> leader -> play / deck builder; pickOpponent()
-//   controller ..... `ctl` applies actions to the local state; an online mode would swap this
-//   flow ........... afterChange(), aiStep(), auto-play, round overlay
+//   setup flow ..... faction -> leader (+ difficulty / online buttons) -> play / deck builder; pickOpponent()
+//   hints .......... requestHint(): Ai.decide at 'hard', shown but never played unless asked
+//   controllers .... `ctl` is LocalController (engine + AI) or RemoteController (Net client);
+//                    only controllers change `state`, then commit(before) does sound / render / what next
+//   flow ........... aiStep(), auto-play, round overlays (local and online)
+//   online ......... lobby screens, Net event handlers, banners, emotes, resume
 (function () {
   const E = Engine, C = Cards;
-  const ME = 0, OPP = 1;
+  let ME = 0, OPP = 1;
   const AI_DELAY = 850;
   const AUTO_DELAY = 1500; // long enough to read why auto-play chose its move
 
@@ -32,8 +35,12 @@
   let autoTimer = null;
   let nextTimer = null;   // auto-advances the round-over screen
   let flashTimer = null;
-  let overlayMode = null; // 'setup' | 'builder' | 'medic' | 'round' | null
+  let overlayMode = null; // 'setup' | 'builder' | 'medic' | 'round' | 'lobby' | null
   let ambientNow;         // last weather ambience requested from Sound
+  let hint = null;        // { d: decision } while a hint is highlighted
+  let hintInPreview = false; // the preview panel currently shows the hint
+  let rivalLevel = 'normal'; // difficulty of the computer in the running game
+  let ctl = null;         // the active controller (LocalController or RemoteController)
 
   const $ = (sel) => document.querySelector(sel);
   // A hidden zone arrives as a bare count in a redacted (online) view, a real zone as an array.
@@ -54,17 +61,28 @@
     },
     set(key, val) { try { window.localStorage.setItem(key, JSON.stringify(val)); } catch (e) { /* storage is optional */ } },
   };
-  const KEY_SETUP = 'wyrd.setup';  // { faction, leaders: { factionKey: leaderId } }
+  const KEY_SETUP = 'wyrd.setup';  // { faction, level, leaders: { factionKey: leaderId } }
   const KEY_DECKS = 'wyrd.decks';  // { factionKey: { cardId: count } }
+  const KEY_NAME = 'wyrd.name';    // the name shown to an online opponent
 
-  const setup = { faction: null, leader: null };
-  let saved = { faction: null, leaders: {} };
+  const LEVELS = (window.Ai && window.Ai.LEVELS) || ['easy', 'normal', 'hard'];
+  const LEVEL_INFO = {
+    easy: 'Plays fast and forgiving: throws its strongest card, passes early, never uses its leader.',
+    normal: 'The classic opponent: cheapest winning card, saves heroes, uses its leader when it pays.',
+    hard: 'Plans ahead: reads the board, gives up rounds on purpose and holds its best cards for later.',
+  };
+  const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+
+  // mode: 'local' (vs computer) or 'online'; joinCode comes from a ?room=CODE link.
+  const setup = { faction: null, leader: null, mode: 'local', joinCode: null };
+  let saved = { faction: null, level: 'normal', leaders: {} };
   let customDecks = {};
 
   function loadChoices() {
     const s = store.get(KEY_SETUP, null);
     if (s && typeof s === 'object') {
       if (C.DECKS[s.faction]) saved.faction = s.faction;
+      if (LEVELS.includes(s.level)) saved.level = s.level;
       if (s.leaders && typeof s.leaders === 'object') {
         for (const [f, id] of Object.entries(s.leaders)) {
           if (C.DECKS[f] && C.DECKS[f].leaders.includes(id)) saved.leaders[f] = id;
@@ -80,6 +98,7 @@
   }
   const saveSetup = () => store.set(KEY_SETUP, saved);
   const saveDecks = () => store.set(KEY_DECKS, customDecks);
+  const playerName = () => { const n = store.get(KEY_NAME, ''); return typeof n === 'string' && n.trim() ? n.trim().slice(0, 20) : 'Player'; };
   const leaderChoice = (f) => saved.leaders[f] || C.leaderFor(f)[0].id;
 
   // ====================================================================
@@ -251,12 +270,15 @@
     if (!opts.still) {
       el.addEventListener('mouseenter', () => showPreview(d));
       el.addEventListener('click', () => showPreview(d));
+      // a hint panel that a hover replaced comes back when the pointer leaves the card
+      el.addEventListener('mouseleave', () => { if (hint && !hintInPreview && state && !state.pending && hintAllowed()) showHintPanel(); });
     }
     return el;
   }
 
   function previewBox(cardNode, lines, title) {
     const box = $('#preview');
+    hintInPreview = false;
     box.classList.remove('empty');
     const pv = h('div', 'pv');
     if (cardNode) { const wrap = h('div', 'cardwrap'); wrap.append(cardNode); pv.append(wrap); }
@@ -273,6 +295,7 @@
 
   function clearPreview() {
     const box = $('#preview');
+    hintInPreview = false;
     box.classList.add('empty');
     box.replaceChildren(h('p', 'hint', isTouch ? 'Tap a card to read it.' : 'Hover a card to read it.'));
   }
@@ -317,7 +340,7 @@
     const lead = state.players[ME].leader;
     if (!lead.seen || !lead.seen.length) return null;
     const oh = state.players[OPP].hand;
-    const oppHand = Array.isArray(oh) ? new Set(oh.map((c) => c.uid)) : null; // redacted view: can't tell
+    const oppHand = Array.isArray(oh) && !(oh[0] && oh[0].hidden) ? new Set(oh.map((c) => c.uid)) : null; // redacted (online) view: can't tell
     const wrap = h('div', 'seen' + (small ? ' small' : ''));
     wrap.append(h('div', 'seen-title', 'Seen in their hand'));
     const row = h('div', 'seen-cards');
@@ -344,7 +367,7 @@
   // Rendering
   // ====================================================================
   function myTurn() {
-    return !auto && state.phase === 'playing' && state.turn === ME && !state.pending;
+    return !!state && !auto && state.phase === 'playing' && state.turn === ME && !state.pending && !inflight;
   }
 
   function flash(msg) {
@@ -358,10 +381,13 @@
   function statusText() {
     if (state.phase !== 'playing') return '';
     const p = state.pending;
+    const away = online && oppInfo && oppInfo.present && !oppInfo.connected;
     const s =
       auto && state.turn === ME ? 'Auto-play is on…' :
       p && p.player === ME ? 'Choose a unit to revive…' :
+      inflight ? 'Sending…' :
       state.turn === ME ? (targeting ? targeting.prompt : 'Your turn') :
+      online ? (away ? 'Waiting for your opponent to reconnect…' : p ? 'Opponent is choosing a unit to revive…' : "Opponent's turn…") :
       'Opponent is thinking…';
     return `Round ${state.round} · ${s}`;
   }
@@ -373,9 +399,12 @@
     renderSeen();
     renderLog();
     const canAct = myTurn();
-    $('#pass-btn').disabled = !canAct;
+    const pb = $('#pass-btn');
+    pb.disabled = !canAct;
+    pb.classList.toggle('hinted', !!(hint && canAct && hint.d.action && hint.d.action.type === 'pass'));
     $('#hand').classList.toggle('waiting', !canAct);
     renderAuto();
+    renderHintBtn();
     if (!$('#status').classList.contains('flash')) $('#status').textContent = statusText();
     updateAmbient();
 
@@ -411,6 +440,7 @@
     el.append(cards);
 
     el.append(h('div', 'rowlabel', row));
+    if (hintRow(side, row)) el.classList.add('hint-row');
     if (targetable(side, row)) {
       el.classList.add('target');
       el.addEventListener('click', () => chooseRow(row));
@@ -433,9 +463,15 @@
       const el = cardEl(card);
       if (el.classList.contains('enter')) el.style.animationDelay = `${i * 45}ms`;
       if ((targeting && targeting.uid === card.uid) || card.uid === armed) el.classList.add('selected');
+      if (hintCard() === card.uid) el.classList.add('hinted');
       el.addEventListener('click', () => onHandClick(card));
       hand.append(el);
     });
+    const hc = hand.querySelector('.hinted'); // keep the suggested card in view on a crowded phone hand
+    if (hc) {
+      const a = hc.getBoundingClientRect(), b = hand.getBoundingClientRect();
+      hand.scrollLeft += (a.left + a.width / 2) - (b.left + b.width / 2);
+    }
   }
 
   function leaderButton(side) {
@@ -443,7 +479,8 @@
     const { ldef } = info;
     const usable = side === ME && leaderUsable(info);
     const el = h(side === ME ? 'button' : 'div', 'leader' + (info.used ? ' used' : '') + (usable ? ' ready' : '') +
-      (targeting && targeting.kind === 'leader' && side === ME ? ' active' : '') + (side === ME && !usable && !info.used ? ' idle' : ''));
+      (targeting && targeting.kind === 'leader' && side === ME ? ' active' : '') + (side === ME && !usable && !info.used ? ' idle' : '') +
+      (side === ME && hintLeader() ? ' hinted' : ''));
     if (side === ME) { el.type = 'button'; el.setAttribute('aria-disabled', String(!usable)); }
     el.append(h('span', 'licon', ldef.icon));
     const txt = h('span', 'ltext');
@@ -465,8 +502,15 @@
     const head = h('div', 'head');
     head.append(h('div', 'crest', C.DECKS[pl.faction].crest));
     const who = h('div', 'who');
-    const title = h('h2', '', pl.name);
-    if (pl.passed) title.append(h('span', 'tag', 'passed'));
+    const title = h('h2');
+    title.append(h('span', 'nm', pl.name));
+    if (!online && side === OPP) title.append(h('span', 'lvl', '\u00a0· ' + cap(rivalLevel)));
+    if (online && side === ME) title.append(h('span', 'tag', 'you'));
+    // Wide layout: state tags sit between the gems and the score. Narrow layout: next to the name.
+    const marks = [];
+    if (pl.passed) marks.push(['tag', 'passed']);
+    if (online && side === OPP && oppInfo && oppInfo.present && !oppInfo.connected) marks.push(['tag away', 'away']);
+    marks.forEach(([cls, txt]) => title.append(h('span', cls + ' t-title', txt)));
     const sub = h('div', 'sub');
     sub.append(h('span', 'fac', `${C.DECKS[pl.faction].name} · `), `hand ${count(pl.hand)} · deck ${count(pl.deck)}`);
     who.append(title, sub);
@@ -479,9 +523,12 @@
     if (side in lastTotals && lastTotals[side] !== total) score.classList.add('bump');
     lastTotals[side] = total;
     const stats = h('div', 'stats');
-    stats.append(gems, score);
+    const mid = h('div', 'midtags');
+    marks.forEach(([cls, txt]) => mid.append(h('span', cls + ' t-stats', txt)));
+    stats.append(gems, mid, score);
 
     el.replaceChildren(head, stats, leaderButton(side));
+    if (bubbles[side]) el.append(bubbles[side].node);
   }
 
   function renderPanels() {
@@ -515,11 +562,12 @@
     const ov = $('#overlay');
     const modal = h('div', 'modal');
     modal.append(...nodes);
+    roundRefs = null;
     ov.replaceChildren(modal);
     ov.hidden = false;
     return modal;
   }
-  const hideOverlay = () => { overlayMode = null; const ov = $('#overlay'); ov.hidden = true; ov.replaceChildren(); };
+  const hideOverlay = () => { overlayMode = null; roundRefs = null; const ov = $('#overlay'); ov.hidden = true; ov.replaceChildren(); };
 
   function btn(label, cls, onClick) {
     const b = h('button', cls || '', label);
@@ -535,6 +583,7 @@
 
   function factionStep() {
     sfxCancel(); resetAmbient();
+    const isOnline = setup.mode === 'online';
     const choices = h('div', 'choices');
     C.factionKeys().forEach((key) => {
       const deck = C.DECKS[key];
@@ -548,16 +597,31 @@
       c.addEventListener('click', () => { setup.faction = key; setup.leader = leaderChoice(key); leaderStep(); });
       choices.append(c);
     });
+    const nodes = [h('h1', '', 'WYRD')];
+    const note = takeNotice();
+    if (note) nodes.push(h('p', 'notice', note));
+    if (isOnline && setup.joinCode) nodes.push(h('p', 'notice good', `You are invited to room ${setup.joinCode}. Choose your house to join it.`));
+    nodes.push(
+      h('p', 'lead', isOnline
+        ? '🌐 Play a friend online. Choose your house:'
+        : 'Win two of three rounds by out-scoring your opponent across three rows. Choose your house:'),
+      choices);
+    if (canOnline()) {
+      const alt = h('div', 'altmode');
+      alt.append(h('span', 'or', 'or'));
+      alt.append(isOnline
+        ? btn('⚔️ Play the computer instead', 'ghost small', () => { setup.mode = 'local'; setup.joinCode = null; factionStep(); })
+        : btn('🌐 Play online', 'ghost', () => { setup.mode = 'online'; factionStep(); }));
+      if (!isOnline) alt.append(h('span', 'fine', 'Duel a friend: share a 4-letter room code.'));
+      nodes.push(alt);
+    }
     overlayMode = 'setup';
-    showOverlay(
-      h('h1', '', 'WYRD'),
-      h('p', 'lead', 'Win two of three rounds by out-scoring your opponent across three rows. Choose your house:'),
-      choices
-    );
+    showOverlay(...nodes);
   }
 
   function leaderStep() {
     const f = setup.faction, deck = C.DECKS[f];
+    const isOnline = setup.mode === 'online';
     const head = h('div', 'step-head');
     head.append(h('span', 'step-crest', deck.crest), h('h2', '', deck.name));
     const list = h('div', 'lchoices');
@@ -592,24 +656,68 @@
       info.append(h('span', '', `Premade deck · ${base.cards} cards · ${base.units} units · ${base.specials} specials`));
     }
 
+    const middle = [];
+    const note = takeNotice();
+    if (note) middle.push(h('p', 'notice', note));
+    let nameInput = null;
+    if (isOnline) {
+      nameInput = h('input', 'nameinput');
+      nameInput.type = 'text'; nameInput.maxLength = 20; nameInput.value = playerName();
+      nameInput.autocomplete = 'nickname'; nameInput.spellcheck = false;
+      nameInput.setAttribute('aria-label', 'Your name');
+      nameInput.addEventListener('change', () => store.set(KEY_NAME, nameInput.value.trim().slice(0, 20) || 'Player'));
+      const row = h('label', 'namerow');
+      row.append(h('span', 'cl', 'Your name'), nameInput);
+      middle.push(row);
+    } else {
+      const seg = h('div', 'seg');
+      seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'Opponent difficulty');
+      const desc = h('p', 'leveldesc', LEVEL_INFO[saved.level]);
+      LEVELS.forEach((lv) => {
+        const b = btn(cap(lv), 'segbtn' + (saved.level === lv ? ' on' : ''));
+        b.dataset.level = lv;
+        b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(saved.level === lv));
+        b.addEventListener('click', () => {
+          saved.level = lv; saveSetup();
+          seg.querySelectorAll('.segbtn').forEach((x) => { const on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-checked', String(on)); });
+          desc.textContent = LEVEL_INFO[lv];
+        });
+        seg.append(b);
+      });
+      const row = h('div', 'levelrow');
+      row.append(h('span', 'cl', 'Opponent'), seg);
+      middle.push(row, desc);
+    }
+
     const actions = h('div', 'actions');
-    actions.append(
-      btn('← Back', 'ghost', factionStep),
-      btn('🛠 Edit deck', 'ghost', () => deckBuilder(f)),
-      btn('⚔️ Play', 'primary', () => startGame(f, setup.leader))
-    );
+    actions.append(btn('← Back', 'ghost', factionStep), btn('🛠 Edit deck', 'ghost', () => deckBuilder(f)));
+    if (!isOnline) {
+      actions.append(btn('⚔️ Play', 'primary', () => startGame(f, setup.leader)));
+    } else {
+      const go = (kind, code) => { store.set(KEY_NAME, (nameInput.value.trim().slice(0, 20)) || 'Player'); beginOnline(kind, code); };
+      if (setup.joinCode) {
+        actions.append(btn(`Join room ${setup.joinCode}`, 'primary', () => go('join', setup.joinCode)),
+          btn('Create a room instead', 'ghost', () => { setup.joinCode = null; go('create'); }));
+      } else {
+        actions.append(btn('Create room', 'primary', () => go('create')),
+          btn('Join with code', 'ghost', () => { store.set(KEY_NAME, nameInput.value.trim().slice(0, 20) || 'Player'); joinScreen(); }));
+      }
+    }
     overlayMode = 'setup';
-    showOverlay(head, h('p', 'lead', 'Choose your leader. Once per game, instead of playing a card, you may use its ability.'), list, info,
-      h('p', 'fine', 'Your opponent will be a random rival house with a random leader.'), actions);
+    showOverlay(head, ...(note ? [middle.shift()] : []),
+      h('p', 'lead', 'Choose your leader. Once per game, instead of playing a card, you may use its ability.'),
+      list, info, ...middle,
+      h('p', 'fine', isOnline ? 'Your friend picks their own house and leader. The first player is chosen at random.' : 'Your opponent will be a random rival house with a random leader.'),
+      actions);
   }
 
-  // The opponent for a new game. Later passes can read difficulty / online settings here.
+  // The opponent for a new game: the single place that picks faction, leader and difficulty.
   function pickOpponent(myFaction) {
     const rivals = C.factionKeys().filter((f) => f !== myFaction);
     const faction = rivals[Math.floor(Math.random() * rivals.length)];
     const leaders = C.leaderFor(faction);
     const leader = leaders[Math.floor(Math.random() * leaders.length)].id;
-    return { faction, leader, deck: null, name: 'Opponent' }; // deck: null = the premade deck
+    return { faction, leader, deck: null, name: 'Opponent', level: saved.level }; // deck: null = the premade deck
   }
 
   // ---------- deck builder ----------
@@ -744,18 +852,48 @@
   function medicPicker() {
     const forced = state.pending && state.pending.source === 'leader'; // a leader's revival cannot be declined
     const picker = h('div', 'picker');
+    const els = {};
     E.revivable(state, ME).forEach((card) => {
       const el = cardEl(card);
       el.addEventListener('click', () => resolveMedic(card.uid));
+      els[card.uid] = el;
       picker.append(el);
     });
+    const decline = forced ? null : btn('Revive nothing', 'ghost', () => resolveMedic(null));
     const nodes = [h('h1', '', 'MEDIC'),
       h('p', '', forced ? 'Pick a unit to call back from your graveyard.' : 'Pick a unit to bring back from your graveyard.'), picker];
-    if (!forced) nodes.push(btn('Revive nothing', 'ghost', () => resolveMedic(null)));
+
+    // Hints work here too (the sidebar is behind the overlay): highlight the pick and offer to play it.
+    const hintBox = h('div', 'medic-hint');
+    let hintBtn = null;
+    const paint = () => {
+      Object.values(els).forEach((el) => el.classList.remove('hinted'));
+      if (decline) decline.classList.remove('hinted');
+      hintBox.replaceChildren();
+      hintBox.hidden = !hint;
+      if (hintBtn) hintBtn.textContent = hint ? '💡 Hide hint' : '💡 Hint';
+      if (!hint) return;
+      const d = hint.d;
+      if (d.uid != null && els[d.uid]) els[d.uid].classList.add('hinted'); else if (decline) decline.classList.add('hinted');
+      hintBox.append(h('p', '', d.reason || ''), btn('Play it', 'small primary', () => resolveMedic(d.uid == null ? null : d.uid)));
+    };
+    nodes.push(hintBox);
+    const acts = h('div', 'actions');
+    if (!online) {
+      hintBtn = btn('💡 Hint', 'ghost', () => {
+        if (hint) clearHint(); else computeHint();
+        paint();
+      });
+      acts.append(hintBtn);
+    }
+    if (decline) acts.append(decline);
+    if (acts.children.length) nodes.push(acts);
     overlayMode = 'medic';
     showOverlay(...nodes);
+    paint();
   }
 
+  // Local game: round / game result, with a countdown when auto-play is on.
   function roundOverlay() {
     const lr = state.lastRound;
     const over = state.phase === 'gameOver';
@@ -771,7 +909,7 @@
       commit(before);
     });
     const score = h('div', 'big');
-    score.innerHTML = `You <b>${lr.totals[ME]}</b> &nbsp;—&nbsp; <b>${lr.totals[OPP]}</b> Opponent`;
+    score.append('You ', h('b', '', lr.totals[ME]), '  —  ', h('b', '', lr.totals[OPP]), ' Opponent');
     const acts = h('div', 'actions');
     acts.append(go);
     if (over) acts.append(btn('Change house', 'ghost', () => { clearTimeout(nextTimer); factionStep(); }));
@@ -784,39 +922,168 @@
   }
 
   // ====================================================================
-  // Controller: the only place that changes `state`.
-  // A remote (online) controller would send the action over a socket instead and call
-  // `onRemoteState(view)` when the server answers; see README "Extension points".
+  // Controllers: the only code that changes `state`.
+  //   LocalController   the engine plus the computer opponent; an action takes effect at once.
+  //   RemoteController  actions are sent to the server and `state` is replaced by what it answers
+  //                     (onRemoteState); `async` tells humanAct the change has not happened yet.
+  // Both expose act / medic / nextRound and next() (what happens after a change).
   // ====================================================================
-  const ctl = {
+  const LocalController = {
+    kind: 'local', async: false,
     act: (action) => E.act(state, action),
     medic: (uid) => E.resolveMedic(state, uid),
     nextRound: () => E.nextRound(state),
+    next: () => afterChangeLocal(),
+  };
+
+  // Send something to the server; remember that we are waiting for its answer.
+  function sendNet(fn) {
+    if (!net || !fn(net)) throw new Error('Not connected to the game server.');
+  }
+  function setInflight() {
+    inflight = true;
+    clearTimeout(inflightTimer);
+    inflightTimer = setTimeout(() => { inflight = false; if (state) render(); }, 5000);
+  }
+  function clearInflight() { inflight = false; clearTimeout(inflightTimer); }
+
+  const RemoteController = {
+    kind: 'remote', async: true,
+    act(action) { sendNet((n) => n.action(action)); setInflight(); },
+    medic(uid) { sendNet((n) => n.medic(uid)); setInflight(); },
+    nextRound() { sendNet((n) => n.ready()); },
+    rematch() { sendNet((n) => n.rematch()); },
+    next: () => afterChangeRemote(),
   };
 
   // Called after any change to `state`: make noise, redraw, decide what happens next.
   function commit(before, opts = {}) {
-    const after = snap(state);
-    const s = soundEvents(before, after, {
-      lastRound: state.lastRound, winner: state.winner,
-      turnCue: !!opts.turnCue && !auto && !state.pending,
-    });
-    sfxPlay(s.events);
+    clearHint();
+    if (before) {
+      const after = snap(state);
+      const s = soundEvents(before, after, {
+        lastRound: state.lastRound, winner: state.winner,
+        turnCue: !!opts.turnCue && !auto && !state.pending,
+      });
+      sfxPlay(s.events);
+    }
     render();
-    afterChange();
+    ctl.next();
   }
 
   // ====================================================================
-  // Flow
+  // Hints: Ai.decide at its strongest level, shown but never played unless asked.
   // ====================================================================
-  // `rival` ({faction, leader, deck, name}) overrides pickOpponent(): used by tests and later by
-  // difficulty / online setup.
+  const hintCard = () => (hint && hint.d.action && hint.d.action.type === 'play' ? hint.d.action.card : null);
+  const hintLeader = () => !!(hint && hint.d.action && hint.d.action.type === 'leader' && myTurn());
+
+  function hintRow(side, row) {
+    if (!hint || !hint.d.action || !hint.d.action.row || !myTurn()) return false;
+    const a = hint.d.action;
+    if (a.row !== row) return false;
+    if (a.type === 'play') { // only a War Horn lets you choose the row
+      const c = state.players[ME].hand.find((x) => x.uid === a.card);
+      return side === ME && !!c && C.get(c.id).kind === 'horn';
+    }
+    if (a.type === 'leader') return (LEADER_SIDES[C.leader(state.players[ME].leader.id).effect] || [ME]).includes(side);
+    return false;
+  }
+
+  function hintAllowed() {
+    if (online || !state || auto || overlayMode === 'setup' || overlayMode === 'builder') return false;
+    if (state.phase !== 'playing') return false;
+    if (state.pending) return state.pending.player === ME;
+    return state.turn === ME && !inflight;
+  }
+
+  function decisionLabel(d) {
+    if (d.kind === 'medic') return d.uid == null ? 'Revive nothing' : 'Revive ' + (d.card ? C.get(d.card.id).name : 'a unit');
+    const a = d.action || {};
+    if (a.type === 'pass') return 'Pass';
+    if (a.type === 'leader') return 'Use your leader' + (a.row ? ` on ${a.row}` : '');
+    const c = d.card ? C.get(d.card.id).name : 'a card';
+    return `Play ${c}` + (a.row && d.card && C.get(d.card.id).kind === 'horn' ? ` on ${a.row}` : '');
+  }
+
+  function computeHint() {
+    if (!hintAllowed()) return false;
+    let d;
+    try { d = Ai.decide(state, ME, { level: 'hard' }); } catch (e) { fail({ message: 'No hint available right now.' }); return false; }
+    targeting = null; armed = null;
+    hint = { d };
+    return true;
+  }
+
+  function showHintPanel() {
+    if (!hint) return;
+    const d = hint.d;
+    const play = btn('Play it', 'primary small', () => playHint());
+    const dismiss = btn('Dismiss', 'ghost small', () => { clearHint(); render(); });
+    const acts = h('div', 'hint-actions');
+    acts.append(play, dismiss);
+    const plain = d.kind === 'action' && d.action && d.action.type === 'play';
+    showDecision(d, { title: plain ? '💡 Hint' : '💡 Hint: ' + decisionLabel(d), extra: [acts] });
+    hintInPreview = true;
+  }
+
+  function playHint() {
+    if (!hint) return;
+    const d = hint.d;
+    if (d.kind === 'medic') return resolveMedic(d.uid == null ? null : d.uid);
+    if (!myTurn()) return;
+    humanAct(d.action);
+  }
+
+  function clearHint() {
+    if (!hint) return;
+    hint = null;
+    if (hintInPreview) { hintInPreview = false; clearPreview(); }
+  }
+
+  function toggleHint() {
+    if (hint && hintInPreview) { clearHint(); return render(); }
+    if (!hint && !computeHint()) return;
+    if (state.pending) { medicPicker(); return render(); }
+    showHintPanel();
+    render();
+  }
+
+  function renderHintBtn() {
+    const b = $('#hint-btn');
+    const ok = hintAllowed();
+    b.disabled = !ok;
+    b.classList.toggle('on', !!hint && ok);
+    b.setAttribute('aria-pressed', String(!!hint && ok));
+    b.querySelector('.lbl').textContent = hint && ok ? 'Hide' : 'Hint';
+    b.title = online ? 'Hints are off in online games' : 'Show the best move without playing it';
+  }
+
+  // ====================================================================
+  // Flow (local game)
+  // ====================================================================
+  // Forget everything a previous game left on screen.
+  function resetGameUi() {
+    targeting = null; armed = null; hint = null; hintInPreview = false;
+    clearTimeout(autoTimer); clearTimeout(nextTimer); clearTimeout(flashTimer); clearTimeout(roundShowTimer);
+    clearInflight(); roundShowTimer = null;
+    $('#status').classList.remove('flash');
+    sfxCancel(); resetAmbient();
+    seen = new Set(); lastScores = {};
+    Object.keys(lastTotals).forEach((k) => delete lastTotals[k]);
+    clearPreview();
+    hideOverlay();
+  }
+
+  // `rival` ({faction, leader, deck, name, level}) overrides pickOpponent(): used by tests.
   function startGame(faction, leader, rival) {
+    leaveOnlineUi();
     const opp = rival || pickOpponent(faction);
+    rivalLevel = LEVELS.includes(opp.level) ? opp.level : 'normal';
     setup.faction = faction; setup.leader = leader;
     saved.faction = faction; saved.leaders[faction] = leader; saveSetup();
     const q = new URLSearchParams(window.location.search);
     const seed = q.get('seed') != null && q.get('seed') !== '' ? Number(q.get('seed')) : undefined;
+    ME = 0; OPP = 1; ctl = LocalController;
     state = E.newGame({
       factions: [faction, opp.faction],
       decks: [customDecks[faction] || null, opp.deck],
@@ -824,17 +1091,10 @@
       names: ['You', opp.name],
       seed,
     });
-    targeting = null; armed = null;
-    clearTimeout(autoTimer); clearTimeout(nextTimer); clearTimeout(flashTimer);
-    $('#status').classList.remove('flash');
-    sfxCancel(); resetAmbient();
-    seen = new Set(); lastScores = {};
-    Object.keys(lastTotals).forEach((k) => delete lastTotals[k]);
-    clearPreview();
-    hideOverlay();
+    resetGameUi();
     render();
     for (let i = 0; i < Math.min(6, state.players[ME].hand.length); i++) sfx('deal', 120 + i * 80);
-    afterChange();
+    afterChangeLocal();
   }
 
   function fail(err) {
@@ -866,10 +1126,12 @@
   }
 
   function humanAct(action) {
+    clearHint();
     const before = snap(state);
     try { ctl.act(action); } catch (e) { return fail(e); }
     targeting = null; armed = null;
     if (isTouch) clearPreview();
+    if (ctl.async) return render(); // the new state arrives from the server
     commit(before);
   }
 
@@ -888,7 +1150,7 @@
     scorchRow: (l) => `Choose an enemy row for ${l.name} to strike`,
     breakHorn: () => 'Choose an enemy row to break a War Horn',
   };
-  const LEADER_SIDES = { horn: [ME], weather: [ME, OPP], scorchRow: [OPP], breakHorn: [OPP] };
+  const LEADER_SIDES = { get horn() { return [ME]; }, get weather() { return [ME, OPP]; }, get scorchRow() { return [OPP]; }, get breakHorn() { return [OPP]; } };
 
   function onLeaderClick() {
     if (!state) return;
@@ -919,15 +1181,21 @@
   }
 
   function resolveMedic(uid) {
-    hideOverlay();
+    clearHint();
     const before = snap(state);
+    if (ctl.async) { // online: the picker stays up until the server's answer arrives
+      if (inflight) return;
+      try { ctl.medic(uid); } catch (e) { return fail(e); }
+      return render();
+    }
+    hideOverlay();
     try { ctl.medic(uid); } catch (e) { fail(e); return medicPicker(); }
     commit(before);
   }
 
   // Decide what happens next: overlay, AI move, or wait for the human.
-  function afterChange() {
-    if (state.phase !== 'playing') return setTimeout(roundOverlay, 600);
+  function afterChangeLocal() {
+    if (state.phase !== 'playing') return setTimeout(() => { if (ctl === LocalController && state && state.phase !== 'playing') roundOverlay(); }, 600);
     if (auto && state.turn === ME) return scheduleAuto(); // also covers a pending medic choice
     if (state.pending && state.pending.player === ME) return medicPicker();
     if (state.turn === OPP) setTimeout(aiStep, AI_DELAY);
@@ -948,21 +1216,22 @@
   }
 
   function aiStep() {
-    if (state.phase !== 'playing' || state.turn !== OPP) return;
+    if (ctl !== LocalController || !state || state.phase !== 'playing' || state.turn !== OPP) return;
     const before = snap(state);
-    try { Ai.takeTurn(state, OPP); } catch (e) { recover(OPP, e); }
+    try { Ai.takeTurn(state, OPP, { level: rivalLevel }); } catch (e) { recover(OPP, e); }
     commit(before, { turnCue: true });
   }
 
-  // Auto-play: work out the move first and show why, then play it after a short pause.
+  // Auto-play always uses the strongest level so you see the best moves; the chosen difficulty only
+  // controls the opponent. It works out the move first and shows why, then plays it after a pause.
   function scheduleAuto() {
     clearTimeout(autoTimer);
     let decision;
-    try { decision = Ai.decide(state, ME); } catch (e) {
+    try { decision = Ai.decide(state, ME, { level: 'hard' }); } catch (e) {
       decision = { kind: 'action', action: { type: 'pass' }, card: null, reason: 'Auto-play hit a snag, so it passes.' };
       if (state.pending && state.pending.player === ME) decision = { kind: 'medic', uid: (E.revivable(state, ME)[0] || {}).uid ?? null, card: null, reason: 'Auto-play hit a snag and revives anything.' };
     }
-    showDecision(decision);
+    showDecision(decision, { title: '🤖 Auto-play' });
     autoTimer = setTimeout(() => {
       if (!auto || state.phase !== 'playing' || state.turn !== ME) return;
       const before = snap(state);
@@ -971,23 +1240,26 @@
     }, AUTO_DELAY);
   }
 
-  function showDecision(d) {
+  // Show a decision (auto-play or hint) in the preview panel: its card, then the plain-English reason.
+  function showDecision(d, opts = {}) {
     let node = null;
     if (d.card) node = cardEl({ uid: -1, id: d.card.id }, undefined, { still: true });
     else if (d.action && d.action.type === 'leader') node = leaderEl(C.leader(state.players[ME].leader.id), '');
-    previewBox(node, [d.reason || ''], '🤖 Auto-play');
+    previewBox(node, [d.reason || '', ...(opts.extra || [])], opts.title || '🤖 Auto-play');
   }
 
   function renderAuto() {
     const b = $('#auto-btn');
-    b.textContent = `🤖 Auto: ${auto ? 'on' : 'off'}`;
+    b.querySelector('.lbl').textContent = `Auto: ${auto ? 'on' : 'off'}`;
     b.classList.toggle('on', auto);
     b.setAttribute('aria-pressed', String(auto));
   }
 
   $('#auto-btn').addEventListener('click', () => {
+    if (online) return;
     auto = !auto;
     clearTimeout(autoTimer); clearTimeout(nextTimer);
+    clearHint();
     targeting = null; armed = null;
     renderAuto();
     if (!state) return; // still on the setup screens
@@ -996,30 +1268,528 @@
     render();
     if (overlayMode === 'setup' || overlayMode === 'builder') return;
     if (state.phase !== 'playing') roundOverlay(); // refresh the countdown line
-    else afterChange();
+    else afterChangeLocal();
   });
+
+  $('#hint-btn').addEventListener('click', () => { if (hintAllowed()) toggleHint(); });
 
   $('#pass-btn').addEventListener('click', () => {
     if (!myTurn()) return;
     humanAct({ type: 'pass' });
   });
 
+  // ====================================================================
+  // Online play: lobby screens, Net handlers, banners, emotes
+  // ====================================================================
+  const CONNECT_MS = 6000;
+  const OFFLINE_MSG = "Online play isn't available right now — the game server is offline. Try vs computer.";
+  const ERR_TEXT = {
+    offline: OFFLINE_MSG,
+    unsupported: OFFLINE_MSG,
+    no_such_room: 'There is no room with that code. Check it and try again.',
+    room_full: 'That room already has two players.',
+    server_busy: 'The server is busy right now. Please try again in a minute.',
+    rate_limited: 'Too many tries in a row. Wait a moment and try again.',
+    bad_name: 'That name is not allowed. Try a shorter one.',
+    bad_deck: 'Your custom deck was rejected by the server. Use the premade deck or fix it in Edit deck.',
+    bad_leader: 'That leader cannot be used here.',
+    already_in_room: 'You are already in a room.',
+  };
+  const CLOSED_TEXT = {
+    opponent_left: 'Your opponent left the game.',
+    idle: 'The room was closed after sitting idle for a long time.',
+    abandoned: 'The room was closed because nobody was connected.',
+    replaced: 'This match was opened in another tab or window, so it was closed here.',
+    server_shutdown: 'The game server is restarting. Please try again in a moment.',
+    session_lost: 'That match is no longer available (the server may have restarted or the room was closed).',
+  };
+  const EMOTE_LABEL = { hello: '👋 Hello!', gg: 'GG', nice: '👏 Nice!', oops: '😬 Oops', thanks: '🙏 Thanks', hurry: '⏳ Hurry up', wow: '😮 Wow', sorry: '🙇 Sorry' };
+  const EMOTE_ROW = ['hello', 'gg', 'nice', 'oops', 'thanks'];
+  const EMOTE_SHOW_MS = 2500;
+  const EMOTE_GAP_MS = 900;
+
+  let net = null;        // the Net client of the current online session
+  let netGen = 0;        // bumped whenever net is replaced so stale callbacks are ignored
+  let online = false;    // a room is being joined / resumed / played: RemoteController is in charge
+  let inGame = false;    // a state from the room has been shown
+  let lobby = null;      // { stage: 'connecting' | 'resuming' | 'joined' | 'failed', kind, code, present }
+  let oppInfo = null;    // last `opponent` message (with claimAt)
+  let wait = null;       // last `wait` of a state message + `at`
+  let connInfo = { status: 'idle' };
+  let inflight = false, inflightTimer = null;
+  let connTimer = null, tickTimer = null, roundShowTimer = null, emoteGapTimer = null;
+  let roundRefs = null;  // live parts of the online round overlay
+  let notice = '';       // one-shot message on the next setup screen
+  let bannerKey = '';    // what the banner currently shows
+  const bubbles = [null, null];
+
+  const canOnline = () => !!(window.Net && window.WebSocket);
+  const takeNotice = () => { const n = notice; notice = ''; return n; };
+
+  // ?server=ws://localhost:8787 overrides the default server (only ws: and wss: are accepted).
+  function serverUrl() {
+    const raw = new URLSearchParams(window.location.search).get('server');
+    if (!raw) return undefined;
+    try { const u = new URL(raw); if (u.protocol === 'ws:' || u.protocol === 'wss:') return u.href; } catch (e) { /* ignore */ }
+    return undefined;
+  }
+
+  function setOnlineClass(on) {
+    document.body.classList.toggle('online', on);
+    if (!on) { $('#emotes').hidden = true; $('#banner').hidden = true; }
+  }
+
+  function makeNet() {
+    const gen = ++netGen;
+    const live = (fn) => (...a) => { if (gen === netGen) fn(...a); };
+    return Net.connect({
+      url: serverUrl(),
+      onJoined: live(onJoined), onState: live(onRemoteState), onOpponent: live(onOpponent),
+      onError: live(onNetError), onEmote: live(onEmote), onClosed: live(onNetClosed), onStatus: live(onNetStatus),
+    });
+  }
+
+  // Drop the connection for good (the room is abandoned, the opponent is told).
+  function closeNet() {
+    const n = net;
+    net = null; netGen++;
+    clearTimeout(connTimer);
+    if (n) { try { n.leave(); } catch (e) { /* ignore */ } try { n.close(); } catch (e) { /* ignore */ } }
+  }
+
+  // Back to local mode: no net, no banners, no timers.
+  function leaveOnlineUi() {
+    if (!online && !net) return;
+    closeNet();
+    online = false; inGame = false; lobby = null; oppInfo = null; wait = null; roundRefs = null;
+    connInfo = { status: 'idle' };
+    clearInterval(tickTimer); tickTimer = null;
+    clearTimeout(roundShowTimer); clearInflight();
+    bubbles.forEach((b) => b && clearTimeout(b.timer)); bubbles[0] = bubbles[1] = null;
+    ME = 0; OPP = 1; ctl = LocalController;
+    setOnlineClass(false);
+  }
+
+  // Leave the online screens for the online setup screen with a message.
+  function backToOnlineMenu(msg) {
+    leaveOnlineUi();
+    state = null;
+    resetGameUi();
+    notice = msg || '';
+    setup.mode = 'online';
+    if (!setup.faction && saved.faction) { setup.faction = saved.faction; setup.leader = leaderChoice(saved.faction); } // e.g. after a refresh
+    if (setup.faction && setup.leader) leaderStep(); else factionStep();
+  }
+
+  function enterOnline() {
+    online = true; inGame = false; auto = false; ctl = RemoteController;
+    state = null; oppInfo = null; wait = null;
+    clearHint();
+    setOnlineClass(true);
+    renderAuto();
+    buildEmotes();
+    clearInterval(tickTimer);
+    tickTimer = setInterval(tick, 500);
+  }
+
+  function beginOnline(kind, code) {
+    closeNet();
+    resetGameUi();
+    enterOnline();
+    const prof = { name: playerName(), faction: setup.faction, leader: setup.leader };
+    if (customDecks[setup.faction]) prof.deck = customDecks[setup.faction];
+    saved.faction = setup.faction; saved.leaders[setup.faction] = setup.leader; saveSetup();
+    lobby = { stage: 'connecting', kind, code: code || null, present: false };
+    net = makeNet();
+    lobbyScreen();
+    armConnectTimer();
+    if (kind === 'create') net.create(prof); else net.join(code, prof);
+  }
+
+  function resumeOnline() {
+    resetGameUi();
+    enterOnline();
+    lobby = { stage: 'resuming', kind: null, code: (Net.savedSession() || {}).code || null, present: false };
+    net = makeNet();
+    lobbyScreen();
+    armConnectTimer();
+  }
+
+  function armConnectTimer() {
+    clearTimeout(connTimer);
+    connTimer = setTimeout(() => {
+      if (!lobby || inGame) return;
+      if (lobby.stage === 'connecting') backToOnlineMenu(OFFLINE_MSG);
+      else if (lobby.stage === 'resuming') { lobby.stage = 'failed'; lobbyScreen(); }
+    }, CONNECT_MS);
+  }
+
+  // The little screens shown before the game starts.
+  function lobbyScreen() {
+    if (!lobby || inGame) return;
+    overlayMode = 'lobby';
+    const cancel = btn('Cancel', 'ghost', () => backToOnlineMenu(''));
+    if (lobby.stage === 'connecting' || lobby.stage === 'resuming') {
+      const acts = h('div', 'actions'); acts.append(cancel);
+      showOverlay(h('h1', '', 'WYRD'), h('p', 'lead spin', lobby.stage === 'resuming' ? 'Resuming your match…' : 'Connecting to the game server…'), acts);
+      return;
+    }
+    if (lobby.stage === 'failed') {
+      const acts = h('div', 'actions');
+      acts.append(btn('Try again', 'primary', () => { lobby.stage = 'resuming'; if (net) net.retry(); lobbyScreen(); armConnectTimer(); }),
+        btn('Back to menu', 'ghost', () => backToOnlineMenu('')));
+      showOverlay(h('h1', '', 'WYRD'), h('p', 'lead', OFFLINE_MSG.replace(' Try vs computer.', ' Your match is kept for a while, so you can try again.')), acts);
+      return;
+    }
+    // joined
+    const code = lobby.code || '';
+    if (lobby.present) {
+      const acts = h('div', 'actions'); acts.append(cancel);
+      showOverlay(h('h1', '', 'WYRD'), h('p', 'lead spin', 'Your opponent is here. Starting…'), acts);
+      return;
+    }
+    const link = shareLink(code);
+    const codeEl = h('div', 'roomcode', code);
+    codeEl.setAttribute('aria-label', `Room code ${code.split('').join(' ')}`);
+    const status = h('p', 'copied', '');
+    const doCopy = (text, what) => copyText(text).then((ok) => { status.textContent = ok ? `${what} copied.` : `Copy this: ${text}`; });
+    const copyBtn = btn('📋 Copy code', 'ghost', () => doCopy(code, 'Code'));
+    const linkBtn = btn('🔗 Copy invite link', 'ghost', () => doCopy(link, 'Invite link'));
+    const acts = h('div', 'actions'); acts.append(copyBtn, linkBtn);
+    const acts2 = h('div', 'actions'); acts2.append(cancel);
+    showOverlay(h('h1', '', 'ROOM'), h('p', 'lead', 'Share this code with your friend:'), codeEl, acts, status,
+      h('p', 'lead spin', 'Waiting for a friend to join…'), acts2);
+  }
+
+  function shareLink(code) {
+    const u = new URL(window.location.href);
+    u.search = ''; u.hash = '';
+    u.searchParams.set('room', code);
+    const sv = serverUrl();
+    if (sv) u.searchParams.set('server', sv);
+    return u.href;
+  }
+
+  function copyText(text) {
+    const fallback = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+        document.body.append(ta); ta.select();
+        const ok = document.execCommand && document.execCommand('copy');
+        ta.remove();
+        return !!ok;
+      } catch (e) { return false; }
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text).then(() => true, () => fallback());
+      }
+    } catch (e) { /* fall through */ }
+    return Promise.resolve(fallback());
+  }
+
+  // "Join with code" screen.
+  function joinScreen(prefill, msg) {
+    overlayMode = 'setup';
+    const input = h('input', 'codeinput');
+    input.type = 'text'; input.maxLength = 4; input.value = prefill || '';
+    input.autocomplete = 'off'; input.autocapitalize = 'characters'; input.spellcheck = false;
+    input.setAttribute('aria-label', 'Room code'); input.placeholder = 'CODE';
+    input.setAttribute('inputmode', 'text');
+    const go = btn('Join', 'primary', () => { setup.joinCode = null; beginOnline('join', input.value); });
+    const ok = () => /^[A-Z0-9]{4}$/.test(input.value);
+    input.addEventListener('input', () => {
+      input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      go.disabled = !ok();
+    });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && ok()) go.click(); });
+    go.disabled = !ok();
+    const acts = h('div', 'actions');
+    acts.append(btn('← Back', 'ghost', leaderStep), go);
+    const nodes = [h('h1', '', 'JOIN'), h('p', 'lead', 'Type the 4-letter room code from your friend:')];
+    if (msg) nodes.push(h('p', 'notice', msg));
+    nodes.push(input, acts);
+    showOverlay(...nodes);
+    if (!isTouch) input.focus();
+  }
+
+  // ---- Net handlers ----
+  function onJoined(m) {
+    clearTimeout(connTimer);
+    if (!lobby) lobby = { stage: 'joined', kind: null, code: m.code, present: false };
+    lobby.stage = 'joined'; lobby.code = m.code;
+    if (m.seat === 1) lobby.present = true; // a joiner always finds the creator there
+    if (!inGame && !m.resumed) lobbyScreen();
+  }
+
+  function onOpponent(m) {
+    oppInfo = m;
+    if (lobby && !inGame) { lobby.present = !!m.present; lobbyScreen(); return; }
+    if (inGame && state) { renderPanels(); if (!$('#status').classList.contains('flash')) $('#status').textContent = statusText(); }
+    renderBanner();
+  }
+
+  function onNetStatus(status, info) {
+    connInfo = Object.assign({ status }, info);
+    renderBanner();
+    if (status === 'closed' && lobby && !inGame && lobby.stage === 'resuming') { lobby.stage = 'failed'; lobbyScreen(); }
+  }
+
+  function onNetError(m) {
+    if (!online) return;
+    if (!inGame) {
+      if (lobby && lobby.stage === 'connecting') {
+        const text = ERR_TEXT[m.code] || m.message || 'Could not join that room.';
+        if (lobby.kind === 'join' && m.code !== 'offline') {
+          const tried = lobby.code;
+          leaveOnlineUi(); state = null; resetGameUi(); setup.mode = 'online'; setup.joinCode = null;
+          return joinScreen(tried, text);
+        }
+        return backToOnlineMenu(text);
+      }
+      return;
+    }
+    if (m.code === 'offline') return; // the banner says so, and a failed send already flashed
+    clearInflight();
+    sfxNow('error');
+    flash(ERR_TEXT[m.code] || m.message || 'The server said no.');
+    render();
+  }
+
+  function onNetClosed(m) {
+    backToOnlineMenu(CLOSED_TEXT[m.reason] || 'The match ended.');
+  }
+
+  function onEmote(m) {
+    if (!inGame || !EMOTE_LABEL[m.id]) return;
+    showBubble(OPP, m.id);
+  }
+
+  function showBubble(side, id) {
+    if (bubbles[side]) { clearTimeout(bubbles[side].timer); bubbles[side].node.remove(); }
+    const node = h('div', 'bubble ' + (side === ME ? 'mine' : 'theirs'), EMOTE_LABEL[id]);
+    const timer = setTimeout(() => { node.remove(); if (bubbles[side] && bubbles[side].node === node) bubbles[side] = null; }, EMOTE_SHOW_MS);
+    bubbles[side] = { node, timer };
+    $(side === OPP ? '#opp-panel' : '#me-panel').append(node);
+    if (side === OPP) sfxNow('click');
+  }
+
+  function buildEmotes() {
+    const box = $('#emotes');
+    box.replaceChildren();
+    EMOTE_ROW.filter((id) => !window.Net || Net.EMOTES.includes(id)).forEach((id) => {
+      const b = btn(EMOTE_LABEL[id], 'emote nosfx', () => {
+        if (!net || !inGame || emoteGapTimer) return;
+        net.emote(id);
+        showBubble(ME, id);
+        box.hidden = true;
+        emoteGapTimer = setTimeout(() => { emoteGapTimer = null; }, EMOTE_GAP_MS);
+      });
+      box.append(b);
+    });
+    box.hidden = true;
+  }
+
+  $('#emote-btn').addEventListener('click', () => {
+    if (!online || !inGame) return;
+    const box = $('#emotes');
+    box.hidden = !box.hidden;
+    if (!box.hidden) {
+      const r = $('#emote-btn').getBoundingClientRect();
+      box.style.visibility = 'hidden';
+      const w = box.offsetWidth, hgt = box.offsetHeight;
+      const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+      const top = r.top - hgt - 8 > 8 ? r.top - hgt - 8 : r.bottom + 8;
+      box.style.left = left + 'px'; box.style.top = top + 'px';
+      box.style.visibility = '';
+    }
+  });
+  document.addEventListener('click', (e) => {
+    const box = $('#emotes');
+    if (!box.hidden && !e.target.closest('#emotes') && !e.target.closest('#emote-btn')) box.hidden = true;
+  });
+
+  function confirmDialog(text, okLabel, onOk) {
+    const d = $('#dialog');
+    const modal = h('div', 'modal small');
+    const close = () => { d.hidden = true; d.replaceChildren(); };
+    const acts = h('div', 'actions');
+    acts.append(btn('Stay', 'ghost', close), btn(okLabel, 'primary', () => { close(); onOk(); }));
+    modal.append(h('p', 'lead', text), acts);
+    d.replaceChildren(modal);
+    d.hidden = false;
+  }
+
+  function leaveMatch() {
+    confirmDialog('Leave this match? Your opponent will be told and the game ends.', 'Leave', () => backToOnlineMenu(''));
+  }
+  $('#leave-btn').addEventListener('click', () => { if (online && inGame) leaveMatch(); });
+
+  // ---- the game itself ----
+  function onRemoteState(msg) {
+    clearTimeout(connTimer);
+    clearInflight();
+    const next = msg.state;
+    const prev = inGame ? state : null;
+    ME = msg.you; OPP = 1 - ME;
+    wait = Object.assign({ at: Date.now() }, msg.wait || {});
+    const fresh = !prev || (prev.phase === 'gameOver' && next.phase === 'playing') || next.round < prev.round;
+    const before = prev && !fresh ? snap(prev) : null;
+    state = next;
+    if (fresh) {
+      resetGameUi();
+      lobby = null; inGame = true;
+      render();
+      for (let i = 0; i < Math.min(6, state.players[ME].hand.length); i++) sfx('deal', 120 + i * 80);
+      renderBanner();
+      ctl.next();
+      return;
+    }
+    commit(before, { turnCue: !!before && (before.turn !== ME || before.phase !== 'playing') });
+    renderBanner();
+  }
+
+  function afterChangeRemote() {
+    if (state.phase !== 'playing') {
+      if (overlayMode === 'round') {
+        // the result can change under an open overlay (a round that ends the game at once): rebuild it then
+        const lr = state.lastRound;
+        if (roundRefs && (roundRefs.over !== (state.phase === 'gameOver') || roundRefs.round !== (lr && lr.round))) return onlineRoundOverlay();
+        return updateOnlineRound();
+      }
+      if (!roundShowTimer) {
+        roundShowTimer = setTimeout(() => {
+          roundShowTimer = null;
+          if (online && inGame && state && state.phase !== 'playing') onlineRoundOverlay();
+        }, 600);
+      }
+      return;
+    }
+    clearTimeout(roundShowTimer); roundShowTimer = null;
+    if (overlayMode === 'round') hideOverlay();
+    if (state.pending && state.pending.player === ME) { if (overlayMode !== 'medic') medicPicker(); return; }
+    if (overlayMode === 'medic') hideOverlay();
+  }
+
+  function onlineRoundOverlay() {
+    const over = state.phase === 'gameOver';
+    const lr = state.lastRound;
+    const ff = state.forfeit;
+    let title, sub = '';
+    if (over) {
+      title = state.winner === ME ? 'VICTORY' : state.winner === OPP ? 'DEFEAT' : 'DRAW';
+      if (ff) sub = ff.by === ME ? 'You were away too long, so your opponent won by forfeit.' : 'Your opponent left the game, so you win by forfeit.';
+    } else title = lr.winner === ME ? 'ROUND WON' : lr.winner === OPP ? 'ROUND LOST' : 'ROUND DRAWN';
+    const nodes = [h('h1', '', title)];
+    if (lr) {
+      nodes.push(h('p', '', ff ? `Last round: ${lr.round}` : `Round ${lr.round}`));
+      const score = h('div', 'big');
+      score.append(h('span', 'who', state.players[ME].name), ' ', h('b', '', lr.totals[ME]), '  —  ', h('b', '', lr.totals[OPP]), ' ', h('span', 'who', state.players[OPP].name));
+      nodes.push(score);
+    }
+    if (sub) nodes.push(h('p', '', sub));
+    const go = btn(over ? 'Rematch' : 'Ready', 'primary', () => {
+      go.disabled = true;
+      try { if (over) ctl.rematch(); else ctl.nextRound(); } catch (e) { go.disabled = false; fail(e); }
+    });
+    const status = h('p', 'waitline', '');
+    const count = h('p', 'countdown', '');
+    const acts = h('div', 'actions');
+    acts.append(go, btn('Leave', 'ghost', leaveMatch));
+    nodes.push(status, count, acts);
+    overlayMode = 'round';
+    showOverlay(...nodes);
+    roundRefs = { go, status, count, over, round: lr && lr.round };
+    updateOnlineRound();
+  }
+
+  function updateOnlineRound() {
+    if (!roundRefs || !state || state.phase === 'playing') return;
+    const { go, status, count, over } = roundRefs;
+    const w = wait || { ready: [], rematch: [] };
+    const mine = !!(over ? w.rematch : w.ready)[ME], theirs = !!(over ? w.rematch : w.ready)[OPP];
+    go.disabled = mine;
+    go.textContent = mine ? 'Waiting…' : over ? 'Rematch' : 'Ready';
+    const away = oppInfo && oppInfo.present && !oppInfo.connected;
+    status.textContent = mine
+      ? (away ? 'Waiting for your opponent to come back…' : 'Waiting for opponent…')
+      : theirs ? (over ? 'Your opponent wants a rematch.' : 'Your opponent is ready.')
+      : over ? (state.forfeit ? 'Want to play again?' : 'Play another game with the same house and leader?') : 'Press Ready to start the next round.';
+    if (!over && w.readyMs != null) {
+      const left = Math.max(0, Math.ceil((w.at + w.readyMs - Date.now()) / 1000));
+      count.textContent = `Next round starts in ${left}s`;
+    } else count.textContent = '';
+  }
+
+  // Twice a second: the away countdown and the between-rounds countdown.
+  function tick() {
+    if (!online) return;
+    if (overlayMode === 'round') updateOnlineRound();
+    renderBanner();
+  }
+
+  function renderBanner() {
+    const b = $('#banner');
+    if (!online || (!inGame && !lobby)) { b.hidden = true; bannerKey = ''; return; }
+    const parts = [];
+    const acts = [];
+    const st = connInfo.status;
+    if (st === 'reconnecting' || (st === 'connecting' && (inGame || (lobby && lobby.stage !== 'connecting')))) parts.push('Connection lost — reconnecting…');
+    else if (st === 'closed' && (inGame || lobby)) {
+      parts.push("Can't reach the game server.");
+      acts.push(btn('Retry', 'small', () => { if (net) net.retry(); }));
+    } else if (inGame && oppInfo && oppInfo.present && !oppInfo.connected) {
+      parts.push('Your opponent has disconnected.');
+      if (oppInfo.claimAt != null) {
+        const left = oppInfo.claimAt - Date.now();
+        if (left > 0) parts.push(`You can claim the win in ${Math.ceil(left / 1000)}s.`);
+        else acts.push(btn('Claim win', 'small primary', () => { if (net) net.claim(); }));
+      } else parts.push('Waiting for them to return…');
+    }
+    if (!parts.length) { b.hidden = true; bannerKey = ''; return; }
+    const key = parts.join(' ') + '|' + acts.map((x) => x.textContent).join(',');
+    if (key !== bannerKey || b.hidden) { // rebuild only on change, so a button never moves under a finger
+      bannerKey = key;
+      b.replaceChildren(h('span', 'btxt', parts.join(' ')), ...acts);
+    }
+    b.hidden = false;
+  }
+
+  // ====================================================================
+  // Keyboard, hooks, start
+  // ====================================================================
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (!$('#dialog').hidden) { $('#dialog').hidden = true; $('#dialog').replaceChildren(); return; }
+    if (!$('#emotes').hidden) { $('#emotes').hidden = true; return; }
     if (overlayMode === 'builder') return leaderStep();
     if (targeting) { targeting = null; armed = null; if (state) render(); }
   });
 
-  // A small, stable handle for tests and for later passes (hint button, difficulty, online).
+  // A small, stable handle for tests.
   window.WyrdUI = {
     getState: () => state,
     startGame, pickOpponent,
     _render: () => render(),
     setAuto: (v) => { if (!!v !== auto) $('#auto-btn').click(); },
+    getHint: () => (hint ? hint.d : null),
+    getLevel: () => rivalLevel,
+    getMode: () => (online ? 'online' : 'local'),
+    getSeat: () => ME,
+    isInGame: () => inGame,
+    getServerUrl: serverUrl,
   };
 
   loadChoices();
   initSoundControls();
   clearPreview();
-  factionStep();
+  ctl = LocalController;
+  (function boot() {
+    const q = new URLSearchParams(window.location.search);
+    const room = (q.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (canOnline() && Net.savedSession()) return resumeOnline();
+    if (canOnline() && room.length === 4) { setup.mode = 'online'; setup.joinCode = room; }
+    factionStep();
+  })();
 })();
