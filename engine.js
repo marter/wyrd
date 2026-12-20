@@ -35,6 +35,8 @@
   function newGame(opts = {}) {
     const factions = opts.factions || ['north', 'monsters'];
     const names = opts.names || ['Player 1', 'Player 2'];
+    const decks = opts.decks || [null, null];
+    const leaders = opts.leaders || [null, null];
     const state = {
       rs: (opts.seed ?? Math.floor(Math.random() * 2 ** 32)) | 0,
       players: [],
@@ -42,17 +44,22 @@
       turn: 0,
       round: 1,
       phase: 'playing', // playing | roundOver | gameOver
-      pending: null, // { type: 'medic', player }
+      pending: null, // { type: 'medic', player, source?: 'leader' }
       lastRound: null, // { round, totals, winner }
       winner: null, // 0 | 1 | -1 (draw) once gameOver
       log: [],
     };
     factions.forEach((f, i) => {
-      const deck = shuffle(Cards.buildDeck(f), state);
+      const counts = decks[i];
+      const deck = shuffle(counts ? Cards.buildDeckFromCounts(f, counts) : Cards.buildDeck(f), state);
+      const leaderId = leaders[i] || Cards.leaderFor(f)[0].id;
+      const ldef = Cards.leader(leaderId);
+      if (!ldef || ldef.faction !== f) throw new Error(`Leader ${leaderId} does not belong to ${f}`);
       const hand = deck.splice(deck.length - HAND_SIZE, HAND_SIZE);
       state.players.push({
         name: names[i], faction: f, deck, hand, graveyard: [],
         board: emptyRows(), horn: emptyHorns(), lives: 2, passed: false,
+        leader: { id: leaderId, used: false },
       });
     });
     state.turn = rand(state) < 0.5 ? 0 : 1;
@@ -91,7 +98,93 @@
         for (const r of ROWS) if (!pl.horn[r]) acts.push({ type: 'play', card: card.uid, row: r });
       } else acts.push({ type: 'play', card: card.uid });
     }
+    acts.push(...leaderActions(state, p));
     return acts;
+  }
+
+  // ---- leaders ----
+  // Legal {type:'leader', row?} actions for player p's leader (empty once used or if it has no
+  // legal use right now). Does not check whose turn it is.
+  function leaderActions(state, p) {
+    const pl = state.players[p];
+    const opp = state.players[1 - p];
+    if (!pl.leader || pl.leader.used) return [];
+    const ldef = Cards.leader(pl.leader.id);
+    const act1 = (row) => (row ? { type: 'leader', row } : { type: 'leader' });
+    switch (ldef.effect) {
+      case 'horn': return ROWS.filter((r) => !pl.horn[r]).map(act1);
+      case 'clear': return ROWS.some((r) => state.weather[r]) ? [act1()] : [];
+      case 'draw': return pl.deck.length ? [act1()] : [];
+      case 'revive': return revivable(state, p).length ? [act1()] : [];
+      case 'weather': return ROWS.filter((r) => !state.weather[r]).map(act1);
+      case 'scorchRow':
+        return ROWS.filter((r) => scorchRowTargets(state, 1 - p, r).length && rowPower(state, 1 - p, r) >= SCORCH_ROW_MIN).map(act1);
+      case 'peek': return opp.hand.length ? [act1()] : [];
+      case 'breakHorn': return ROWS.filter((r) => opp.horn[r]).map(act1);
+    }
+    return [];
+  }
+  const SCORCH_ROW_MIN = 10;
+  function scorchRowTargets(state, q, row) {
+    const cards = state.players[q].board[row].filter((c) => !def(c).hero);
+    if (!cards.length) return [];
+    const pw = cards.map((c) => unitPower(state, q, row, c));
+    const max = Math.max(...pw);
+    return cards.filter((c, i) => pw[i] === max);
+  }
+
+  function useLeader(state, p, action) {
+    const pl = state.players[p];
+    const opp = state.players[1 - p];
+    const ok = leaderActions(state, p).some((a) => (a.row ?? null) === (action.row ?? null));
+    if (!ok) throw new Error('Leader ability is not usable that way');
+    const ldef = Cards.leader(pl.leader.id);
+    pl.leader.used = true;
+    const row = action.row;
+    switch (ldef.effect) {
+      case 'horn':
+        pl.horn[row] = Cards.make('horn');
+        log(state, `${pl.name}'s leader ${ldef.name} raised a War Horn over their ${row} row.`);
+        break;
+      case 'clear':
+        state.weather = { melee: false, ranged: false, siege: false };
+        log(state, `${pl.name}'s leader ${ldef.name} cleared the weather.`);
+        break;
+      case 'draw': {
+        const n = draw(state, p, 1);
+        log(state, `${pl.name}'s leader ${ldef.name} drew a card.`);
+        break;
+      }
+      case 'revive':
+        log(state, `${pl.name}'s leader ${ldef.name} calls a fallen unit back.`);
+        state.pending = { type: 'medic', player: p, source: 'leader' };
+        break;
+      case 'weather':
+        state.weather[row] = true;
+        log(state, `${pl.name}'s leader ${ldef.name} brought bad weather down on the ${row} rows.`);
+        break;
+      case 'scorchRow': {
+        const doomed = scorchRowTargets(state, 1 - p, row);
+        doomed.forEach((c) => destroy(state, 1 - p, row, c));
+        log(state, `${pl.name}'s leader ${ldef.name} destroyed ${doomed.map((c) => def(c).name).join(', ')} in the enemy ${row} row.`);
+        break;
+      }
+      case 'peek': {
+        const idx = shuffle(opp.hand.map((_, i) => i), state).slice(0, 3);
+        const seen = idx.map((i) => ({ uid: opp.hand[i].uid, id: opp.hand[i].id }));
+        pl.leader.seen = seen;
+        const n = draw(state, p, 1);
+        log(state, `${pl.name}'s leader ${ldef.name} saw ${opp.name}'s ${seen.map((c) => def(c).name).join(', ')}${n ? ' and drew a card' : ''}.`);
+        break;
+      }
+      case 'breakHorn': {
+        opp.graveyard.push(opp.horn[row]);
+        opp.horn[row] = null;
+        log(state, `${pl.name}'s leader ${ldef.name} shattered the War Horn over the enemy ${row} row.`);
+        break;
+      }
+    }
+    if (!state.pending) endTurn(state);
   }
 
   const revivable = (state, p) =>
@@ -117,6 +210,18 @@
     } else {
       log(state, `${state.players[p].name} played ${d.name}.`);
     }
+    if (d.ability === 'rally') {
+      const pl = state.players[p];
+      const joins = [];
+      for (const zone of [pl.hand, pl.deck]) {
+        for (let i = zone.length - 1; i >= 0; i--) {
+          const dd = def(zone[i]);
+          if (dd.ability === 'rally' && dd.rally === d.rally) joins.unshift(...zone.splice(i, 1));
+        }
+      }
+      joins.forEach((c) => pl.board[def(c).row].push(c));
+      if (joins.length) log(state, `${d.name} rallied ${joins.length} more to the cause.`);
+    }
     if (d.ability === 'medic' && revivable(state, p).length) state.pending = { type: 'medic', player: p };
   }
 
@@ -137,6 +242,7 @@
       log(state, `${pl.name} passed.`);
       return endTurn(state);
     }
+    if (action.type === 'leader') return useLeader(state, p, action);
     if (action.type !== 'play') throw new Error('Unknown action');
 
     const idx = pl.hand.findIndex((c) => c.uid === action.card);
@@ -188,11 +294,15 @@
   function resolveMedic(state, uid) {
     if (!state.pending || state.pending.type !== 'medic') throw new Error('No medic pending');
     const p = state.pending.player;
-    state.pending = null;
+    if (uid == null && state.pending.source === 'leader') throw new Error('Choose a unit to revive');
+    const gy = state.players[p].graveyard;
+    let i = -1;
     if (uid != null) {
-      const gy = state.players[p].graveyard;
-      const i = gy.findIndex((c) => c.uid === uid && def(c).kind === 'unit' && !def(c).hero);
+      i = gy.findIndex((c) => c.uid === uid && def(c).kind === 'unit' && !def(c).hero);
       if (i < 0) throw new Error('Cannot revive that card');
+    }
+    state.pending = null;
+    if (i >= 0) {
       const [card] = gy.splice(i, 1);
       log(state, `${state.players[p].name} revived ${def(card).name}.`);
       deployUnit(state, p, card);
@@ -259,7 +369,7 @@
   }
 
   return {
-    ROWS, HAND_SIZE, newGame, unitPower, rowPower, total, legalActions, revivable,
+    ROWS, HAND_SIZE, SCORCH_ROW_MIN, newGame, leaderActions, unitPower, rowPower, total, legalActions, revivable,
     act, resolveMedic, nextRound, rand,
   };
 });

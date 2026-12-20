@@ -1,0 +1,15 @@
+{
+  "name": "wyrd-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Authoritative two-player game server for Wyrd",
+  "main": "server.js",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/test.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
