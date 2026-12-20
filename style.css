@@ -138,7 +138,8 @@ body.online #hint-btn, body.online #auto-btn { display: none; }
 #status { text-align: center; color: var(--gold); min-height: 18px; font-size: 13px; letter-spacing: .06em; }
 #status.flash { color: #ff9a86; }
 #controls { order: 5; }
-#sound { order: 6; display: flex; align-items: center; gap: 8px; }
+#tools { order: 6; display: flex; align-items: center; gap: 8px; }
+#sound { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
 #sound[hidden] { display: none; }
 .icon-btn { flex: 0 0 auto; width: 40px; height: 40px; padding: 0; font-size: 17px; letter-spacing: 0; border-radius: 8px; line-height: 1; }
 #vol-slider { flex: 1; min-width: 0; height: 40px; margin: 0; accent-color: var(--gold); background: transparent; cursor: pointer; }
@@ -677,7 +678,8 @@ button.small { padding: 6px 12px; font-size: 11px; min-height: 32px; }
   .leader .lstate { font-size: 9px; letter-spacing: .1em; }
   #infobar { display: flex; flex-direction: column; justify-content: center; gap: 2px; grid-column: 1; grid-row: 4; padding: 4px 4px 0 12px; min-width: 0; }
   #status { text-align: left; font-size: 12px; min-height: 0; }
-  #sound { order: 0; gap: 4px; margin-left: -6px; }
+  #tools { margin-left: -6px; }
+  #sound { gap: 4px; }
   #vol-slider { max-width: 110px; }
   /* one tidy row: icon buttons (44px) then Pass takes the rest */
   #controls { grid-column: 2; grid-row: 4; margin: 6px 8px 0 4px; align-self: center; display: flex; gap: 6px; }
@@ -730,8 +732,9 @@ button.small { padding: 6px 12px; font-size: 11px; min-height: 32px; }
   #board { grid-column: 1 / -1; grid-row: 2; }
   #preview { display: none; }
   #status { display: none; }
-  #infobar { position: fixed; right: 224px; bottom: 6px; z-index: 5; padding: 0; }
-  #sound { margin: 0; }
+  #infobar { position: fixed; right: 214px; bottom: 6px; z-index: 5; padding: 0; }
+  #tools { margin: 0; }
+  #sound { flex: 0 0 auto; }
   #vol-slider { display: none; }
   #controls { position: fixed; right: 10px; bottom: 6px; z-index: 5; margin: 0; display: flex; gap: 6px; }
   #controls button { padding: 7px 12px; }
@@ -743,7 +746,7 @@ button.small { padding: 6px 12px; font-size: 11px; min-height: 32px; }
   .modal .leveldesc { min-height: 0; margin: 4px 0; }
   .modal .notice { margin: 4px 0 8px; padding: 5px 10px; }
   .codeinput { font-size: 28px; }
-  #hand { grid-column: 1 / -1; grid-row: 3; min-height: calc(var(--ch) + 18px); padding: 6px 280px 4px 10px; }
+  #hand { grid-column: 1 / -1; grid-row: 3; min-height: calc(var(--ch) + 18px); padding: 6px 330px 4px 10px; }
   .panel { position: relative; display: block; }
   .panel .head { display: flex; padding-right: 46px; margin-bottom: 0; }
   .panel .stats { display: none; }
@@ -789,6 +792,164 @@ button.small { padding: 6px 12px; font-size: 11px; min-height: 32px; }
   .tile { --ch: 76px; }
   .btiles { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
 }
+
+/* =====================================================================
+   First-visit nudge, rules cheat-sheet
+   ===================================================================== */
+.howto {
+  display: flex; align-items: center; gap: 12px; max-width: 520px; margin: 6px auto 16px; padding: 10px 14px;
+  text-align: left; border: 1px solid var(--gold); border-radius: 12px;
+  background: linear-gradient(180deg, #3b2d17, #1d150a);
+  animation: glow 1.8s ease-in-out infinite alternate;
+}
+.howto-ico { flex: 0 0 auto; font-size: 30px; line-height: 1; filter: drop-shadow(0 2px 3px #000); }
+.howto-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.howto-txt b { font-family: var(--display); color: var(--gold-hi); letter-spacing: .08em; font-size: 15px; }
+.howto-txt span { color: var(--text); font-size: 13px; line-height: 1.3; }
+.modal .howto-btn { flex: 0 0 auto; white-space: nowrap; min-height: 40px; }
+@media (max-width: 520px) { .howto { flex-wrap: wrap; } .howto-txt { flex: 1 1 60%; } .modal .howto-btn { flex: 1 0 100%; } }
+.helprow { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
+.helprow button { min-height: 40px; }
+
+.modal.rules {
+  width: min(780px, 100%); height: min(780px, 100%); display: flex; flex-direction: column;
+  padding: 16px 20px 14px; text-align: left; overflow: hidden;
+}
+.r-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.r-head h2 { margin: 0; font-family: var(--display); font-size: 22px; letter-spacing: .24em; color: var(--gold-hi); }
+.r-close { min-width: 40px; min-height: 40px; padding: 0 12px; }
+.r-tabs { flex: 0 0 auto; display: flex; gap: 6px; overflow-x: auto; padding: 10px 0 8px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.r-tabs::-webkit-scrollbar { display: none; }
+.modal .r-tab { flex: 0 0 auto; min-height: 40px; padding: 8px 12px; font-size: 11px; letter-spacing: .06em; background: transparent; color: var(--gold); border: 1px solid var(--gold-lo); box-shadow: none; white-space: nowrap; }
+.modal .r-tab.on { background: linear-gradient(180deg, #f6dc92, #d1a443 55%, #b88a2c); color: #2a1a05; }
+.r-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 8px 6px 0; scrollbar-width: thin; scrollbar-color: #4a3b25 transparent; -webkit-overflow-scrolling: touch; }
+.r-body:focus-visible { outline: 1px dashed var(--gold-lo); }
+.modal .r-p { color: var(--text); margin: 4px 0 8px; font-size: 14.5px; line-height: 1.5; }
+.modal .r-fine { color: var(--muted); margin: 2px 0; font-size: 12.5px; }
+.r-item, .r-card { display: flex; gap: 12px; align-items: flex-start; padding: 9px 0; border-bottom: 1px solid #2c2216; }
+.r-item:last-child, .r-card:last-child { border-bottom: 0; }
+.r-ico { flex: 0 0 auto; width: 36px; height: 36px; display: grid; place-items: center; font-size: 19px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #4a3a20, #120d07); border: 1.5px solid var(--gold-lo); }
+.r-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 14px; line-height: 1.42; color: var(--text); }
+.r-txt b { font-family: var(--display); letter-spacing: .04em; color: var(--gold-hi); font-size: 13.5px; }
+.r-card .cardwrap { --ch: 88px; flex: 0 0 auto; }
+.r-group { margin: 6px 0 12px; }
+.r-group h4 { margin: 8px 0 2px; font-family: var(--display); font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+.r-faction { padding: 6px 0 8px; border-bottom: 1px solid #2c2216; }
+.modal.rules .actions { margin-top: 10px; flex: 0 0 auto; }
+.modal.rules .actions button { min-height: 40px; }
+
+/* =====================================================================
+   Tutorial: coach panel, spotlight
+   ===================================================================== */
+#coach {
+  position: fixed; z-index: 20; left: 0; right: 0; bottom: 0;
+  display: flex; flex-direction: column; gap: 7px; overflow-y: auto; max-height: 46vh;
+  padding: 9px 14px calc(9px + env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, #2b2116, #1a130b);
+  border-top: 1px solid var(--gold-lo);
+  box-shadow: 0 -8px 28px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.06);
+  font-size: 13.5px; line-height: 1.38; scrollbar-width: thin; scrollbar-color: #4a3b25 transparent;
+}
+#coach[hidden] { display: none; }
+#coach button { min-height: 40px; }
+.c-dots { display: flex; gap: 3px; flex: 0 0 auto; }
+.c-dots i { flex: 1; height: 4px; border-radius: 2px; background: #3a2e1d; }
+.c-dots i.done { background: var(--gold-lo); }
+.c-dots i.on { background: var(--gold-hi); box-shadow: 0 0 8px rgba(246,220,146,.8); }
+.c-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: 0 0 auto; }
+.c-id { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.c-lesson { font-family: var(--display); font-weight: 700; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--gold); white-space: nowrap; }
+#coach .c-exit { flex: 0 0 auto; padding: 0 12px; font-size: 11px; letter-spacing: .06em; }
+.c-title { margin: 0; font-family: var(--display); font-size: 17px; letter-spacing: .05em; color: var(--gold-hi); flex: 0 0 auto; }
+.c-text { margin: 0; color: var(--text); }
+.c-text[hidden], .c-task[hidden], .c-result[hidden], .c-nudge[hidden] { display: none; }
+.c-task {
+  margin: 0; padding: 7px 10px; border: 1px solid var(--gold); border-radius: 8px;
+  background: rgba(224,180,85,.13); color: var(--gold-hi); font-weight: bold;
+}
+.c-result { border-left: 3px solid #86d08f; padding: 1px 0 1px 10px; }
+.c-result p { margin: 0 0 4px; }
+.c-res { color: #e3f4df; }
+.c-note { color: var(--text); font-style: italic; }
+.c-nudge { margin: 0; color: #ff9a86; font-size: 13px; }
+.c-foot { display: flex; gap: 8px; flex: 0 0 auto; margin-top: auto; padding-top: 2px; }
+#coach .c-foot button { padding: 6px 12px; font-size: 11px; letter-spacing: .06em; white-space: nowrap; }
+#coach .c-next { flex: 1; min-width: 0; }
+#coach .c-next[hidden], #coach .c-skip[hidden] { display: none; }
+
+/* Bottom sheet (phones, tablets, narrow windows): the app shrinks to leave room for it. */
+body.tut-on #app { height: calc(100vh - var(--coach-h, 150px)); height: calc(100dvh - var(--coach-h, 150px)); }
+body.tut-on #overlay { bottom: var(--coach-h, 150px); }
+body.tut-on #hand { padding-top: 20px; }
+body.tut-on #hint-btn:disabled, body.tut-on #auto-btn:disabled { opacity: .45; }
+body.tut-on #hint-btn.tut-focus:disabled, body.tut-on #auto-btn.tut-focus:disabled { opacity: 1; filter: none; }
+body.tut-on #pass-btn.tut-off { opacity: .5; filter: saturate(.4); }
+body.tut-on #pass-btn.tut-off.tut-focus { opacity: 1; filter: none; }
+#hand.tut-dim .card:not(.tut-focus) { filter: saturate(.5) brightness(.72); }
+
+/* Wide desktop: the coach is its own column on the right. */
+@media (min-width: 1100px) and (min-height: 521px) {
+  body.tut-on { --coach-w: 300px; }
+  body.tut-on #app { width: calc(100vw - var(--coach-w)); height: 100vh; height: 100dvh; }
+  body.tut-on #overlay { right: var(--coach-w); bottom: 0; }
+  #coach { left: auto; top: 0; width: var(--coach-w); max-height: none; padding: 16px 18px; gap: 12px; font-size: 16px; line-height: 1.45; border-top: 0; border-left: 1px solid #000; box-shadow: -8px 0 28px rgba(0,0,0,.5), inset 1px 0 0 rgba(224,180,85,.2); }
+  .c-title { font-size: 22px; }
+  .c-lesson { font-size: 11px; }
+  .c-task { font-size: 15.5px; padding: 9px 12px; }
+  .c-nudge { font-size: 14px; }
+  .c-foot { flex-wrap: wrap; }
+  #coach .c-foot button { flex: 1; }
+  #coach .c-foot .c-next { flex: 1 0 100%; order: -1; }
+}
+
+/* Short and wide (phone in landscape): the coach is a narrow column on the right. */
+@media (max-height: 520px) and (min-width: 560px) {
+  body.tut-on { --coach-w: 250px; }
+  body.tut-on #app { width: calc(100vw - var(--coach-w)); height: 100vh; height: 100dvh; }
+  body.tut-on #overlay { right: var(--coach-w); bottom: 0; }
+  body.tut-on #controls { right: calc(var(--coach-w) + 10px); }
+  body.tut-on #infobar { right: calc(var(--coach-w) + 214px); }
+  #coach { left: auto; top: 0; width: var(--coach-w); max-height: none; padding: 8px 10px; gap: 5px; font-size: 12.5px; line-height: 1.3; border-top: 0; border-left: 1px solid #000; }
+  .c-title { font-size: 14px; }
+  .c-task { padding: 5px 8px; }
+  #coach .c-foot { flex-wrap: wrap; gap: 5px; }
+  #coach .c-foot button { flex: 1; padding: 4px 8px; }
+  #coach .c-foot .c-next { flex: 1 0 100%; order: -1; }
+  body.tut-on #hand { padding-top: 12px; }
+  body.tut-on #board { container-type: size; }
+  body.tut-on #board .row { --ch: clamp(22px, calc((100cqh - 70px) / 6), 46px); }
+}
+
+/* Phones in portrait: the board sizes its cards to what is left, so the sheet, the board and the hand all fit. */
+@media (max-width: 900px) and (min-height: 521px) {
+  body.tut-on { --ch-hand: clamp(56px, min(10vh, 19vw), 88px); }
+  /* the board takes whatever height is left and sizes its cards to fit, so nothing can overflow */
+  body.tut-on #board { container-type: size; }
+  body.tut-on #board .row { --ch: clamp(24px, calc((100cqh - 92px) / 6), 58px); }
+  body.tut-on #preview { max-height: 72px; padding: 6px 10px; }
+  body.tut-on #preview .pv .cardwrap { display: none; }
+  body.tut-on #preview p.meta { display: none; }
+  body.tut-on #hand { padding-top: 16px; }
+  #coach { max-height: 46vh; min-height: min(196px, 24vh); gap: 6px; }
+  .c-title { font-size: 15px; }
+}
+
+/* ---- the spotlight: a warm pulsing outline (hints are cool blue) ---- */
+@keyframes tutpulse {
+  from { outline-color: #ffe27a; box-shadow: 0 0 6px rgba(255,226,122,.45); }
+  to   { outline-color: #fff6cc; box-shadow: 0 0 22px rgba(255,226,122,.95); }
+}
+@keyframes tutshake { 20% { translate: -6px 0; } 40% { translate: 6px 0; } 60% { translate: -4px 0; } 80% { translate: 3px 0; } }
+.tut-focus { outline: 3px solid #ffe27a; outline-offset: 2px; position: relative; z-index: 7; }
+.tut-focus.tut-do { animation: tutpulse .9s ease-in-out infinite alternate; }
+.tut-shake { animation: tutshake .45s ease !important; }
+.row.tut-focus { outline-offset: 1px; z-index: 5; }
+.row.tut-focus.tut-do { box-shadow: inset 0 0 22px rgba(255,226,122,.3); }
+#hand .card.tut-focus { transform: translateY(-9px); }
+.panel .score.tut-focus, .panel .gems.tut-focus { border-radius: 8px; padding: 0 6px; outline-offset: 3px; }
+.leader.tut-focus { outline-offset: 1px; }
+#pass-btn.tut-focus, #hint-btn.tut-focus, #auto-btn.tut-focus, #help-btn.tut-focus { outline-offset: 2px; }
+.modal .actions button.tut-focus, .modal .picker .card.tut-focus { outline-offset: 3px; }
 
 @media (pointer: coarse) {
   button { min-height: 40px; }
