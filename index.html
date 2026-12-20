@@ -17,8 +17,15 @@
       <section class="panel" id="opp-panel"></section>
       <section id="preview" class="empty"></section>
       <section id="log"></section>
+      <section id="seen" hidden></section>
       <section class="panel" id="me-panel"></section>
-      <div id="status"></div>
+      <div id="infobar">
+        <div id="status" role="status" aria-live="polite"></div>
+        <div id="sound" role="group" aria-label="Sound">
+          <button id="mute-btn" class="icon-btn ghost" type="button" aria-pressed="false" aria-label="Mute sound">🔊</button>
+          <input id="vol-slider" type="range" min="0" max="100" step="5" value="60" aria-label="Volume">
+        </div>
+      </div>
       <div id="controls">
         <button id="auto-btn" class="ghost" type="button" aria-pressed="false">🤖 Auto: off</button>
         <button id="pass-btn" type="button">Pass</button>
@@ -32,6 +39,8 @@
   <div id="overlay" hidden></div>
 
   <script src="cards.js"></script>
+  <script src="art.js"></script>
+  <script src="sound.js"></script>
   <script src="engine.js"></script>
   <script src="ai.js"></script>
   <script src="ui.js"></script>

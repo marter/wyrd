@@ -1,0 +1,14 @@
+# Used automatically by BuildKit for server/Dockerfile (context = repo root)
+.git
+**/node_modules
+*.md
+index.html
+style.css
+ui.js
+ai.js
+art*.js
+sound*.js
+test*.js
+*.html
+deploy.sh
+server/test

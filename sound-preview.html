@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wyrd sound preview</title>
+<style>
+  :root { color-scheme: dark; --bg:#14110f; --panel:#201b17; --line:#3a312a; --ink:#eadfcc; --dim:#9a8d79; --gold:#d6a84a; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:20px 16px 48px; background:var(--bg); color:var(--ink); font:15px/1.4 system-ui, sans-serif; }
+  main { max-width:760px; margin:0 auto; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.sub { margin:0 0 18px; color:var(--dim); }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:0 0 14px; }
+  h2 { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin:0 0 10px; font-weight:600; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button { font:inherit; color:var(--ink); background:#2c241e; border:1px solid var(--line); border-radius:8px; padding:8px 12px; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button:active { transform:translateY(1px); }
+  button.on { background:var(--gold); color:#1a1408; border-color:var(--gold); }
+  label { display:flex; gap:8px; align-items:center; }
+  input[type=range] { width:200px; }
+  #status { color:var(--dim); font-size:13px; margin-top:8px; }
+  #log { font:12px/1.5 ui-monospace, monospace; color:var(--dim); max-height:120px; overflow:auto; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Wyrd sound preview</h1>
+  <p class="sub">Manual QA. Click anything first; browsers keep audio locked until a gesture.</p>
+
+  <section>
+    <h2>Master</h2>
+    <div class="row">
+      <label><input type="checkbox" id="mute"> Mute</label>
+      <label>Volume <input type="range" id="vol" min="0" max="1" step="0.01"> <output id="volout"></output></label>
+      <button id="all">Play all in sequence</button>
+      <button id="spam">Spam test (clipping)</button>
+    </div>
+    <div id="status"></div>
+  </section>
+
+  <section><h2>Interface</h2><div class="row" data-group="click deal turn pass error"></div></section>
+  <section><h2>Playing cards</h2><div class="row" data-group="play-unit play-hero play-siege spy medic horn"></div></section>
+  <section><h2>Weather and fire</h2><div class="row" data-group="frost fog rain clear wildfire"></div></section>
+  <section><h2>Rounds and match</h2><div class="row" data-group="round-win round-lose round-draw victory defeat"></div></section>
+  <section>
+    <h2>Ambient (looping, crossfades)</h2>
+    <div class="row" id="amb"></div>
+  </section>
+  <section><h2>Log</h2><div id="log"></div></section>
+</main>
+<script src="sound.js"></script>
+<script>
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const log = (m) => { const el = $('#log'); el.textContent += m + '\n'; el.scrollTop = el.scrollHeight; };
+
+  document.querySelectorAll('[data-group]').forEach((row) => {
+    row.dataset.group.split(' ').forEach((name) => {
+      const b = document.createElement('button');
+      b.textContent = name; b.dataset.sound = name;
+      b.addEventListener('click', () => { const ok = Sound.play(name); log(name + (ok ? '' : ' (not played)')); status(); });
+      row.appendChild(b);
+    });
+  });
+
+  const amb = $('#amb');
+  [['off', null], ['frost wind', 'frost'], ['fog drone', 'fog'], ['rain', 'rain']].forEach(([label, name]) => {
+    const b = document.createElement('button');
+    b.textContent = label; b.dataset.ambient = name || '';
+    b.addEventListener('click', () => {
+      Sound.unlock(); Sound.ambient(name);
+      amb.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+      log('ambient: ' + (name || 'off'));
+    });
+    amb.appendChild(b);
+  });
+  amb.firstChild.classList.add('on');
+
+  const mute = $('#mute'), vol = $('#vol'), volout = $('#volout');
+  mute.checked = Sound.isMuted();
+  vol.value = Sound.getVolume();
+  const showVol = () => { volout.textContent = Math.round(Sound.getVolume() * 100) + '%'; };
+  showVol();
+  mute.addEventListener('change', () => { Sound.unlock(); Sound.setMuted(mute.checked); status(); });
+  vol.addEventListener('input', () => { Sound.unlock(); Sound.setVolume(parseFloat(vol.value)); showVol(); });
+  vol.addEventListener('change', () => Sound.play('click'));
+
+  function status() {
+    $('#status').textContent = Sound.supported()
+      ? 'Web Audio supported. ' + (Sound.isMuted() ? 'Muted.' : 'Sound on.')
+      : 'Web Audio is not supported in this browser.';
+  }
+  status();
+
+  let seqTimer = null;
+  $('#all').addEventListener('click', () => {
+    Sound.unlock();
+    if (seqTimer) { clearTimeout(seqTimer); seqTimer = null; $('#all').textContent = 'Play all in sequence'; return; }
+    const names = Sound.names(); let i = 0;
+    $('#all').textContent = 'Stop sequence';
+    (function next() {
+      if (i >= names.length) { seqTimer = null; $('#all').textContent = 'Play all in sequence'; return; }
+      const n = names[i++]; Sound.play(n); log(n);
+      seqTimer = setTimeout(next, (n === 'victory' || n === 'defeat') ? 3600 : 1500);
+    })();
+  });
+
+  $('#spam').addEventListener('click', () => {
+    Sound.unlock();
+    const names = Sound.names();
+    let k = 0;
+    const id = setInterval(() => { Sound.play(names[k++ % names.length]); if (k > 120) clearInterval(id); }, 15);
+    log('spam: 120 plays at 15 ms');
+  });
+})();
+</script>
+</body>
+</html>
