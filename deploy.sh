@@ -11,6 +11,6 @@ node test.js >/dev/null && node test-content.js >/dev/null && node test-art.js >
 rsync -az --delete -e "ssh -i $KEY -o IdentitiesOnly=yes" \
   --exclude '.git*' --exclude .DS_Store \
   --exclude server/ --exclude 'test*.js' --exclude '*-preview.html' \
-  --exclude README.md --exclude deploy.sh \
+  --exclude README.md --exclude AGENTS.md --exclude deploy.sh \
   ./ "$HOST:/srv/wyrd/"
 echo "Deployed to https://wyrd.martinteran.me"
