@@ -21,9 +21,12 @@
       <section class="panel" id="me-panel"></section>
       <div id="infobar">
         <div id="status" role="status" aria-live="polite"></div>
-        <div id="sound" role="group" aria-label="Sound">
-          <button id="mute-btn" class="icon-btn ghost" type="button" aria-pressed="false" aria-label="Mute sound">🔊</button>
-          <input id="vol-slider" type="range" min="0" max="100" step="5" value="60" aria-label="Volume">
+        <div id="tools">
+          <div id="sound" role="group" aria-label="Sound">
+            <button id="mute-btn" class="icon-btn ghost" type="button" aria-pressed="false" aria-label="Mute sound">🔊</button>
+            <input id="vol-slider" type="range" min="0" max="100" step="5" value="60" aria-label="Volume">
+          </div>
+          <button id="help-btn" class="icon-btn ghost" type="button" aria-label="Rules cheat-sheet" title="Rules cheat-sheet">?</button>
         </div>
       </div>
       <div id="controls">
@@ -39,6 +42,7 @@
       <div id="hand"></div>
     </main>
   </div>
+  <aside id="coach" role="region" aria-label="Tutorial" hidden></aside>
   <div id="overlay" hidden></div>
   <div id="banner" role="status" aria-live="polite" hidden></div>
   <div id="emotes" role="group" aria-label="Emotes" hidden></div>
@@ -48,6 +52,7 @@
   <script src="art.js"></script>
   <script src="sound.js"></script>
   <script src="engine.js"></script>
+  <script src="tutorial.js"></script>
   <script src="ai.js"></script>
   <script src="net.js"></script>
   <script src="ui.js"></script>

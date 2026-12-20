@@ -7,6 +7,9 @@ setting, cards, factions and art are original.
 
 ## How to play
 
+New here? Press **📖 How to play** on the first screen (it is highlighted on your first visit; the game never
+forces it) for a guided tutorial, or open the **📜 Rules** cheat-sheet from the first screen or the **?** button in a game.
+
 - Each player starts with 10 cards and you take turns playing one card, or passing.
 - Units go in a row (melee, ranged or siege). The round goes to whoever has the higher total
   once both players have passed. Win two of three rounds.
@@ -26,6 +29,32 @@ setting, cards, factions and art are original.
   row. The Devourer / The Quiet Knife: destroy the strongest non-hero unit(s) in an enemy row
   worth 10+. The Spymaster: see 3 random cards in the enemy hand, then draw a card.
   Lord Saboteur: destroy an enemy War Horn. A leader that has nothing to do isn't offered.
+
+### Tutorial and rules cheat-sheet
+
+The tutorial is ten short lessons (about 4 minutes) played on the real board with the real cards, sounds and
+animations, but on staged, fully scripted situations: no randomness, and the opponent plays predefined moves after a
+short pause (never the AI). Each lesson teaches one idea: the goal and lives, playing a card, passing and rounds,
+heroes, tight bond and morale, weather, War Horn and Wildfire, spies and medics, leaders, and the tools (Hint, Auto,
+difficulty, deck builder, online play).
+
+- A **coach panel** gives a title, one to three plain sentences and, on action steps, an instruction ("Play the Azure
+  Guard next to the other two"). It sits in its own column on a wide desktop, in a column on the right in landscape and
+  in a bottom sheet on phones, so it never covers what it points at. The thing to look at or use is spotlighted with a
+  pulsing warm outline (hints are blue); the board shrinks to fit.
+- A step only advances when you do the one required thing. Anything else is blocked with a friendly nudge ("Not that one.
+  Play the highlighted Tamsin Thorne.") and a shake. After each action the coach states the consequence in numbers
+  ("+20. Your three Azure Guards now bond: 4 × 3 = 12 each, 36 in all.") and then the scripted opponent answers.
+- **Next** (explanations and finished steps), **Back** (restarts the step, or goes to the previous one), **Skip lesson**,
+  **Exit** (asks first if you are part-way). Hint, Auto, Pass and the leader button only work when a step asks for them.
+- Finishing (or reaching the end screen) sets `wyrd.tutorialDone` in `localStorage`, which only decides whether the first
+  screen nudges you toward the tutorial. Exit and the normal setup screen come back cleanly (all timers are cleared).
+- The tutorial can only be started from the setup screens (or from the cheat-sheet in a game against the computer, which
+  asks before leaving the game), never during an online match, so it cannot disturb a connection.
+
+The **Rules** cheat-sheet (one modal with tabs: Goal, Rows, Abilities, Specials, Leaders, Houses, Tips) is generated from
+`cards.js` and `engine.js` (ability texts, card descriptions, all nine leaders, the three houses with their deck stats,
+hand size, deck-builder limits), so it cannot drift from the rules. Press Esc or Close to dismiss it.
 
 ### Starting a game
 
@@ -116,6 +145,7 @@ No build step: open `index.html` in a browser (online play additionally needs th
 ```
 node test.js         # rules engine tests + 150 AI-vs-AI games
 node test-content.js # factions, rally, leaders, deck building, fuzzing, win-rate matrix
+node test-tutorial.js # tutorial lessons (every lesson completable, deterministic, strict) and the cheat-sheet data
 node test-art.js     # every card has well-formed art
 node test-sound.js   # the synth, with a fake AudioContext
 node test-net.js     # browser net client vs a fake socket (and the real server if server/node_modules exists)
@@ -128,6 +158,8 @@ WYRD_QUICK=1 node test-ai.js    # the three AI levels
 - `engine.js` — rules; pure functions, no DOM
 - `ai.js` — the opponent: `Ai.decide(state, p, {level})` (plan a move + reason, no side effects), `Ai.apply`,
   `Ai.takeTurn`, `Ai.LEVELS`
+- `tutorial.js` — the tutorial as pure data (`Tutorial.lessons`, staged states, scripted opponent), its runner
+  (`Tutorial.createRunner()`, `Tutorial.stateAt(lesson, step)`) and the cheat-sheet content (`Tutorial.rules()`); loads in Node too
 - `net.js` — browser client for the game server (`Net.connect`, `Net.hydrate`, saved session); also loads in Node
 - `server/` — the authoritative WebSocket server (reuses `cards.js` and `engine.js`)
 - `art.js` — original inline-SVG card art (`Art.svg(id)`); `art-preview.html` shows all of it
@@ -161,16 +193,28 @@ and asks the controller what comes next. `showDecision(decision, opts)` renders 
 panel (hints and auto-play), `humanAct(action)` and `resolveMedic(uid)` are what clicks call. Online UI lives in
 the last section (`beginOnline`, `resumeOnline`, `lobbyScreen`, `joinScreen`, `onRemoteState`, banners, emotes).
 `window.WyrdUI` exposes `getState()`, `startGame(faction, leader, rival?)` (rival may carry a `level`),
-`pickOpponent()`, `getHint()`, `getLevel()`, `getMode()`, `getSeat()` for tests.
+`pickOpponent()`, `getHint()`, `getLevel()`, `getMode()`, `getSeat()`, `startTutorial(lesson?)`, `isTutorial()` and
+`getTutorial()` for tests.
 
-Browser storage: `wyrd.setup` (faction, leaders, level) and `wyrd.decks` and `wyrd.name` in `localStorage`;
+**Tutorial.** `TutorialController` is a third controller (`kind: 'tutorial'`): `act`/`medic`/`nextRound` first ask the runner
+(`run.check(action, state)`) whether the current lesson step allows the action, otherwise they throw an error flagged
+`tutorial` that `fail()` turns into a nudge. After each change `ctl.next()` runs `tutAfterChange()`: it asks the runner whether
+the step is complete (`expect(state, before)`), then schedules whatever comes next (round overlay, revive picker, or the
+scripted opponent move via `run.opponentAction(state)`). All timers live on `tut` and are cleared by `tutTeardown()`.
+`tutAfterRender()` (called at the end of `render()` and when an overlay opens) puts the spotlight classes on the elements named by
+the step's `focus` keys (`hand:<card id>`, `row:me:melee`, `rowscore:opp`, `total:me`, `gems:opp`, `leader:me`, `pass`,
+`picker:<card id>`, ...), using `data-cid` / `data-side` / `data-row` attributes on cards and rows. "Back" rebuilds a step's
+board with `Tutorial.stateAt`, which replays the earlier steps' ideal moves on the engine. In a lesson, a step is an info step
+(`text`, `focus`) or an action step (`task`, `allowed`, `expect`, `ideal`, `result`, `reply`, `replyNote`, `then`, `auto`).
+
+Browser storage: `wyrd.setup` (faction, leaders, level) and `wyrd.decks` and `wyrd.name` and `wyrd.tutorialDone` in `localStorage`;
 the online session `{code, token, seat}` in `sessionStorage` (per tab, so a refresh resumes the match).
 
 ## Hosting
 
 Static files, served by the shared Caddy on the `martinteran-server` Lightsail box from
 `/srv/wyrd`. The Caddy config lives in the fake-sportsbook repo under `deploy/caddy/`. `./deploy.sh` uploads the
-client (including `net.js`) and leaves out `server/`, the tests, the `*-preview.html` pages and the docs.
+client (including `net.js` and `tutorial.js`) and leaves out `server/`, the tests, the `*-preview.html` pages and the docs.
 
 Online play needs the game server running next to Caddy and `/ws` proxied to it; until that is done the deployed
 game shows "online play isn't available right now". See `server/DEPLOY.md` for the steps.

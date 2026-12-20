@@ -11,6 +11,7 @@
 //                    only controllers change `state`, then commit(before) does sound / render / what next
 //   flow ........... aiStep(), auto-play, round overlays (local and online)
 //   online ......... lobby screens, Net event handlers, banners, emotes, resume
+//   tutorial ....... TutorialController (staged lessons from tutorial.js), coach panel, rules cheat-sheet
 (function () {
   const E = Engine, C = Cards;
   let ME = 0, OPP = 1;
@@ -40,7 +41,8 @@
   let hint = null;        // { d: decision } while a hint is highlighted
   let hintInPreview = false; // the preview panel currently shows the hint
   let rivalLevel = 'normal'; // difficulty of the computer in the running game
-  let ctl = null;         // the active controller (LocalController or RemoteController)
+  let ctl = null;         // the active controller (LocalController, RemoteController or TutorialController)
+  let tut = null;         // the running tutorial (see the Tutorial section), or null
 
   const $ = (sel) => document.querySelector(sel);
   // A hidden zone arrives as a bare count in a redacted (online) view, a real zone as an array.
@@ -64,6 +66,7 @@
   const KEY_SETUP = 'wyrd.setup';  // { faction, level, leaders: { factionKey: leaderId } }
   const KEY_DECKS = 'wyrd.decks';  // { factionKey: { cardId: count } }
   const KEY_NAME = 'wyrd.name';    // the name shown to an online opponent
+  const KEY_TUT = 'wyrd.tutorialDone'; // the tutorial was finished (or exited at its end screen)
 
   const LEVELS = (window.Ai && window.Ai.LEVELS) || ['easy', 'normal', 'hard'];
   const LEVEL_INFO = {
@@ -215,7 +218,7 @@
   function initSoundControls() {
     const btn = $('#mute-btn'), vol = $('#vol-slider');
     const S = window.Sound;
-    if (!S || !btn || !vol) { const box = $('#sound'); if (box) box.hidden = true; return; }
+    if (!S || !btn || !vol) { const box = $('#sound'); if (box) box.hidden = true; return; } // the ? button stays
     const paint = () => {
       const m = S.isMuted();
       btn.textContent = m ? '🔇' : '🔊';
@@ -252,6 +255,7 @@
     if (d.kind === 'weather') cls.push('w-' + d.weather);
     if (!opts.still && !seen.has(card.uid)) cls.push('enter');
     const el = h('div', cls.join(' '));
+    if (card.id) el.dataset.cid = card.id;
 
     const art = h('div', 'art');
     const svg = artNode(card.id);
@@ -330,6 +334,7 @@
       info.acts = E.leaderActions(state, ME);
       if (!info.acts.length) info.reason = NO_USE[ldef.effect] || 'Nothing to do right now.';
       else if (auto) info.reason = 'Auto-play is on.';
+      else if (tut && !tutLeaderOk()) info.reason = tut.run.check({ type: 'leader' }, state).msg;
       else if (state.phase !== 'playing' || state.turn !== ME || state.pending) info.reason = 'Wait for your turn.';
     }
     return info;
@@ -407,6 +412,7 @@
     renderHintBtn();
     if (!$('#status').classList.contains('flash')) $('#status').textContent = statusText();
     updateAmbient();
+    if (tut) tutAfterRender();
 
     // Everything on screen has now been drawn once.
     for (const pl of state.players) {
@@ -423,6 +429,7 @@
   function rowEl(side, row) {
     const pl = state.players[side];
     const el = h('div', `row ${side === ME ? 'mine' : 'opp'} ${row}${state.weather[row] ? ' weather-' + row : ''}`);
+    el.dataset.side = side === ME ? 'me' : 'opp'; el.dataset.row = row;
 
     const score = E.rowPower(state, side, row);
     const key = `${side}-${row}`;
@@ -565,6 +572,7 @@
     roundRefs = null;
     ov.replaceChildren(modal);
     ov.hidden = false;
+    if (tut) tutAfterRender();
     return modal;
   }
   const hideOverlay = () => { overlayMode = null; roundRefs = null; const ov = $('#overlay'); ov.hidden = true; ov.replaceChildren(); };
@@ -601,6 +609,16 @@
     const note = takeNotice();
     if (note) nodes.push(h('p', 'notice', note));
     if (isOnline && setup.joinCode) nodes.push(h('p', 'notice good', `You are invited to room ${setup.joinCode}. Choose your house to join it.`));
+    const hasTut = !!window.Tutorial; // tutorial.js is optional: without it the buttons simply are not shown
+    const tutDone = !!store.get(KEY_TUT, false);
+    if (hasTut && !isOnline && !tutDone) {
+      // first visit: a friendly, optional nudge to the tutorial
+      const box = h('div', 'howto new');
+      const txt = h('div', 'howto-txt');
+      txt.append(h('b', '', 'New here?'), h('span', '', 'Learn the game in about 3 minutes.'));
+      box.append(h('span', 'howto-ico', '📖'), txt, btn('How to play', 'primary howto-btn', () => startTutorial(0)));
+      nodes.push(box);
+    }
     nodes.push(
       h('p', 'lead', isOnline
         ? '🌐 Play a friend online. Choose your house:'
@@ -614,6 +632,12 @@
         : btn('🌐 Play online', 'ghost', () => { setup.mode = 'online'; factionStep(); }));
       if (!isOnline) alt.append(h('span', 'fine', 'Duel a friend: share a 4-letter room code.'));
       nodes.push(alt);
+    }
+    if (hasTut) {
+      const helpRow = h('div', 'helprow');
+      if (!isOnline && tutDone) helpRow.append(btn('📖 How to play', 'ghost small', () => startTutorial(0)));
+      helpRow.append(btn('📜 Rules', 'ghost small', () => openRules()));
+      nodes.push(helpRow);
     }
     overlayMode = 'setup';
     showOverlay(...nodes);
@@ -879,7 +903,7 @@
     };
     nodes.push(hintBox);
     const acts = h('div', 'actions');
-    if (!online) {
+    if (!online && !tut) {
       hintBtn = btn('💡 Hint', 'ghost', () => {
         if (hint) clearHint(); else computeHint();
         paint();
@@ -905,7 +929,7 @@
       if (over) return leaderStep();
       hideOverlay();
       const before = snap(state);
-      ctl.nextRound();
+      try { ctl.nextRound(); } catch (e) { fail(e); return roundOverlay(); }
       commit(before);
     });
     const score = h('div', 'big');
@@ -914,6 +938,10 @@
     acts.append(go);
     if (over) acts.append(btn('Change house', 'ghost', () => { clearTimeout(nextTimer); factionStep(); }));
     const parts = [h('h1', '', title), h('p', '', `Round ${lr.round}`), score, acts];
+    if (tut) {
+      const tip = lr.winner === ME ? 'Your opponent loses a life ◆.' : lr.winner === OPP ? 'You lose a life ◆.' : 'A tie: both players lose a life ◆.';
+      parts.splice(3, 0, h('p', '', tip));
+    }
     if (auto && !over) parts.splice(3, 0, h('p', '', 'Auto-play continues in a moment…'));
     overlayMode = 'round';
     showOverlay(...parts);
@@ -990,7 +1018,7 @@
   }
 
   function hintAllowed() {
-    if (online || !state || auto || overlayMode === 'setup' || overlayMode === 'builder') return false;
+    if (online || tut || !state || auto || overlayMode === 'setup' || overlayMode === 'builder') return false;
     if (state.phase !== 'playing') return false;
     if (state.pending) return state.pending.player === ME;
     return state.turn === ME && !inflight;
@@ -1076,6 +1104,7 @@
 
   // `rival` ({faction, leader, deck, name, level}) overrides pickOpponent(): used by tests.
   function startGame(faction, leader, rival) {
+    if (tut) tutTeardown();
     leaveOnlineUi();
     const opp = rival || pickOpponent(faction);
     rivalLevel = LEVELS.includes(opp.level) ? opp.level : 'normal';
@@ -1098,6 +1127,7 @@
   }
 
   function fail(err) {
+    if (err && err.tutorial) return tutNudge(err.message);
     sfxNow('error');
     flash(err && err.message ? err.message : 'That is not allowed.');
   }
@@ -1113,6 +1143,9 @@
       return;
     }
     armed = null;
+    if (tut && !tut.run.allowsAny(state, (a) => a.type === 'play' && a.card === card.uid)) {
+      return tutNudge(tut.run.check({ type: 'play', card: card.uid }, state).msg);
+    }
     if (d.kind === 'horn') {
       if (targeting && targeting.uid === card.uid) targeting = null;
       else {
@@ -1166,6 +1199,7 @@
       sfxNow('error');
       showLeaderPreview(ME);
       flash(info.reason || 'Your leader cannot do that now.');
+      if (tut) tutNudge(info.reason);
       render();
       return;
     }
@@ -1253,10 +1287,11 @@
     b.querySelector('.lbl').textContent = `Auto: ${auto ? 'on' : 'off'}`;
     b.classList.toggle('on', auto);
     b.setAttribute('aria-pressed', String(auto));
+    b.disabled = !!tut;
   }
 
   $('#auto-btn').addEventListener('click', () => {
-    if (online) return;
+    if (online || tut) return;
     auto = !auto;
     clearTimeout(autoTimer); clearTimeout(nextTimer);
     clearHint();
@@ -1757,6 +1792,395 @@
   }
 
   // ====================================================================
+  // Tutorial and rules cheat-sheet
+  //   The lessons live in tutorial.js (pure data + a runner). Here: the TutorialController that plugs
+  //   them into `ctl`, the coach panel, the spotlight, and the rules dialog. Nothing in here touches
+  //   the AI or the network; every timer is tracked in `tut` and cleared by tutTeardown().
+  // ====================================================================
+  const TUT_DELAY = 950; // the scripted opponent thinks for a moment
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+
+  function tutGuard(action) {
+    const g = tut.run.check(action, state);
+    if (!g.ok) { const e = new Error(g.msg); e.tutorial = true; throw e; }
+  }
+  // Like LocalController, but every action must be what the current lesson step asks for.
+  const TutorialController = {
+    kind: 'tutorial', async: false,
+    act(action) { tutGuard(action); const before = clone(state); E.act(state, action); tut.acted = before; },
+    medic(uid) { tutGuard({ type: 'medic', uid }); const before = clone(state); E.resolveMedic(state, uid); tut.acted = before; },
+    nextRound() { tutGuard({ type: 'nextRound' }); const before = clone(state); E.nextRound(state); tut.acted = before; },
+    next: () => tutAfterChange(),
+  };
+
+  const tutLeaderOk = () => !!tut && tut.run.allowsAny(state, (a) => a.type === 'leader');
+
+  function startTutorial(li = 0) {
+    if (online || !window.Tutorial) return;
+    if (tut) tutTeardown();
+    leaveOnlineUi();
+    auto = false;
+    hideDialog();
+    tut = { run: window.Tutorial.createRunner(), acted: null, result: '', note: '', nudge: '', settled: true,
+      oppTimer: null, roundTimer: null, advTimer: null, nudgeTimer: null, coach: null };
+    ME = 0; OPP = 1; ctl = TutorialController; rivalLevel = 'practice';
+    document.body.classList.add('tut-on');
+    tutBuildCoach();
+    renderAuto();
+    tutLoad(li, 0);
+  }
+
+  function tutClearTimers() {
+    if (!tut) return;
+    ['oppTimer', 'roundTimer', 'advTimer', 'nudgeTimer'].forEach((k) => { clearTimeout(tut[k]); tut[k] = null; });
+  }
+
+  // Put the board in the state for lesson `li`, step `si` (replaying the earlier steps' ideal moves).
+  function tutLoad(li, si) {
+    const T = tut;
+    tutClearTimers();
+    state = T.run.start(li, si);
+    T.acted = null; T.result = ''; T.note = ''; T.nudge = '';
+    resetGameUi();
+    render();
+    for (let i = 0; i < Math.min(3, state.players[ME].hand.length); i++) sfx('deal', 120 + i * 80);
+    tutFlow();
+  }
+
+  function tutAfterChange() {
+    const T = tut;
+    if (!T || ctl !== TutorialController) return;
+    if (T.acted) {
+      const before = T.acted; T.acted = null;
+      const res = T.run.acted(state, before);
+      if (res.done) { T.result = res.text; T.note = ''; T.nudge = ''; }
+    }
+    tutFlow();
+  }
+
+  // After any change: what happens next on screen (round overlay, revive picker, the scripted reply)?
+  function tutFlow() {
+    const T = tut;
+    clearTimeout(T.oppTimer); clearTimeout(T.roundTimer); clearTimeout(T.advTimer);
+    T.oppTimer = T.roundTimer = T.advTimer = null;
+    T.settled = false;
+    if (state.phase !== 'playing') {
+      T.roundTimer = setTimeout(() => { T.roundTimer = null; if (tut !== T) return; roundOverlay(); tutSettled(); }, 600);
+    } else if (state.pending && state.pending.player === ME) {
+      medicPicker();
+      tutSettled();
+    } else if (state.pending || state.turn === OPP) {
+      T.oppTimer = setTimeout(tutOppMove, TUT_DELAY);
+    } else {
+      tutSettled();
+    }
+    tutCoach();
+    tutAfterRender();
+  }
+
+  function tutOppMove() {
+    const T = tut;
+    if (!T || ctl !== TutorialController) return;
+    T.oppTimer = null;
+    if (!state || state.phase !== 'playing') return;
+    const a = T.run.opponentAction(state);
+    if (!a) return tutFlow();
+    const before = snap(state);
+    try {
+      if (a.type === 'medic') E.resolveMedic(state, a.uid); else E.act(state, a);
+    } catch (e) { recover(OPP, e); }
+    commit(before);
+  }
+
+  // Nothing more is scheduled: the player is up. A finished step now shows its follow-up and may move on by itself.
+  function tutSettled() {
+    const T = tut;
+    T.settled = true;
+    if (T.run.phase === 'result') {
+      T.note = T.run.note(state);
+      if (T.run.step.auto) T.advTimer = setTimeout(() => { T.advTimer = null; if (tut === T) tutAdvance(); }, T.result ? 700 : 0);
+    }
+  }
+
+  function tutAdvance() {
+    const T = tut;
+    if (!T) return;
+    clearTimeout(T.advTimer); T.advTimer = null;
+    const adv = T.run.advance();
+    T.result = ''; T.note = ''; T.nudge = '';
+    if (adv.kind === 'end') return tutFinish();
+    if (adv.kind === 'lesson') return tutLoad(T.run.li, 0);
+    render(); // the leader and Pass buttons look different from step to step
+    tutCoach();
+  }
+
+  function tutBack() { const [li, si] = tut.run.backTarget(); tutLoad(li, si); }
+  function tutSkip() { const t = tut.run.skipTarget(); if (t) tutLoad(t[0], t[1]); else tutFinish(); }
+
+  function tutExit() {
+    if (!tut) return;
+    const started = tut.run.li > 0 || tut.run.si > 0 || tut.run.phase === 'result';
+    const leave = () => { tutTeardown(); factionStep(); };
+    if (!started) return leave();
+    confirmDialog('Leave the tutorial? You can start it again any time from the first screen.', 'Leave', leave);
+  }
+
+  // Back to a clean, normal app: no tutorial state, timers, classes or board left behind.
+  function tutTeardown() {
+    if (!tut) return;
+    tutClearTimers();
+    if (tut.ro) tut.ro.disconnect();
+    tut = null;
+    document.body.classList.remove('tut-on');
+    document.body.style.removeProperty('--coach-h');
+    const c = $('#coach'); c.hidden = true; c.replaceChildren();
+    document.querySelectorAll('.tut-focus, .tut-off').forEach((el) => el.classList.remove('tut-focus', 'tut-do', 'tut-off', 'tut-shake'));
+    $('#hand').classList.remove('tut-dim');
+    ctl = LocalController;
+    state = null;
+    rivalLevel = 'normal';
+    resetGameUi();
+    renderAuto();
+    idleControls();
+  }
+  // With no game on screen the controls just look idle (they are only redrawn by render()).
+  function idleControls() {
+    const b = $('#hint-btn'); b.disabled = true; b.classList.remove('on'); b.setAttribute('aria-pressed', 'false');
+    $('#pass-btn').disabled = true; $('#pass-btn').classList.remove('hinted');
+  }
+
+  function tutFinish() {
+    store.set(KEY_TUT, true);
+    tutTeardown();
+    overlayMode = 'setup';
+    const acts = h('div', 'actions');
+    acts.append(btn('⚔️ Start a game', 'primary', () => factionStep()), btn('↺ Replay tutorial', 'ghost', () => startTutorial(0)));
+    const more = h('div', 'helprow');
+    more.append(btn('📜 Rules cheat-sheet', 'ghost small', () => openRules()));
+    showOverlay(h('h1', '', 'READY'),
+      h('p', 'lead', 'That is all you need to know. Pick a house and play your first game against the computer. The ? button in a game opens the rules whenever you need them.'),
+      acts, more);
+  }
+
+  // ---------- the coach panel ----------
+  function tutBuildCoach() {
+    const T = tut;
+    const el = $('#coach');
+    el.replaceChildren();
+    const lessonTag = h('span', 'c-lesson');
+    const dots = h('div', 'c-dots');
+    dots.setAttribute('aria-hidden', 'true');
+    window.Tutorial.lessons.forEach(() => dots.append(h('i')));
+    const exit = btn('✕ Exit', 'ghost small c-exit', tutExit);
+    exit.setAttribute('aria-label', 'Exit tutorial');
+    const title = h('h2', 'c-title');
+    const id = h('div', 'c-id');
+    id.append(lessonTag, title);
+    const head = h('div', 'c-head');
+    head.append(id, exit);
+    const text = h('p', 'c-text');
+    const task = h('p', 'c-task');
+    const result = h('div', 'c-result'); result.setAttribute('aria-live', 'polite');
+    const nudge = h('p', 'c-nudge'); nudge.setAttribute('role', 'status');
+    const back = btn('← Back', 'ghost small c-back', tutBack);
+    const skip = btn('Skip lesson', 'ghost small c-skip', tutSkip);
+    const next = btn('Next →', 'small primary c-next', () => { if (tut && tut.settled) tutAdvance(); });
+    const foot = h('div', 'c-foot');
+    foot.append(back, skip, next);
+    el.append(dots, head, text, task, result, nudge, foot);
+    el.hidden = false;
+    T.coach = { lessonTag, dots, title, text, task, result, nudge, back, skip, next };
+    if (window.ResizeObserver) { T.ro = new ResizeObserver(tutMeasure); T.ro.observe(el); }
+    window.addEventListener('resize', tutMeasure);
+  }
+  function tutMeasure() {
+    if (!tut) { window.removeEventListener('resize', tutMeasure); return; }
+    document.body.style.setProperty('--coach-h', Math.ceil($('#coach').getBoundingClientRect().height) + 'px');
+  }
+
+  function tutCoach() {
+    const T = tut;
+    if (!T || !T.coach) return;
+    const c = T.coach, run = T.run, st = run.step, L = run.lesson;
+    const nLessons = run.lessonCount;
+    c.lessonTag.textContent = `Lesson ${run.li + 1} of ${nLessons}`;
+    [...c.dots.children].forEach((d, i) => { d.className = i < run.li ? 'done' : i === run.li ? 'on' : ''; });
+    c.title.textContent = L.title;
+    const act = st.kind === 'act';
+    const done = act && run.phase === 'result';
+    const showResult = done && !!(T.result || T.note);
+    c.text.textContent = showResult ? '' : run.text(state) + (isTouch && run.li === 1 && run.si === 0 ? ' On a touch screen, tap a card once to read it and again to play it.' : '');
+    c.text.hidden = showResult;
+    c.task.textContent = act && !done ? '👉 ' + run.task(state) : '';
+    c.task.hidden = !(act && !done);
+    c.result.replaceChildren();
+    if (showResult) {
+      if (T.result) c.result.append(h('p', 'c-res', '✓ ' + T.result));
+      if (T.note) c.result.append(h('p', 'c-note', T.note));
+    }
+    c.result.hidden = !showResult;
+    c.nudge.textContent = T.nudge || '';
+    c.nudge.hidden = !T.nudge;
+    c.back.disabled = run.li === 0 && run.si === 0 && !done;
+    c.skip.hidden = run.isLastLesson;
+    c.next.hidden = act && !done;
+    c.next.disabled = !T.settled;
+    c.next.textContent = run.isLastStep ? (run.isLastLesson ? 'Finish ✓' : 'Next lesson →') : 'Next →';
+    tutMeasure();
+  }
+
+  function tutNudge(msg) {
+    sfxNow('error');
+    const T = tut;
+    if (!T) return;
+    T.nudge = msg || 'Try the highlighted one.';
+    clearTimeout(T.nudgeTimer);
+    T.nudgeTimer = setTimeout(() => { T.nudgeTimer = null; if (tut === T) { T.nudge = ''; tutCoach(); } }, 3600);
+    tutCoach();
+    const shake = (el) => { el.classList.remove('tut-shake'); void el.offsetWidth; el.classList.add('tut-shake'); setTimeout(() => el.classList.remove('tut-shake'), 500); };
+    document.querySelectorAll('.tut-focus').forEach(shake);
+    if (!T.coach.task.hidden) shake(T.coach.task);
+  }
+
+  // ---------- the spotlight ----------
+  function tutResolve(key) {
+    const all = (sel) => [...document.querySelectorAll(sel)];
+    const [kind, a, b] = key.split(':');
+    const panel = a === 'me' ? '#me-panel' : '#opp-panel';
+    switch (kind) {
+      case 'hand': return all(a ? `#hand .card[data-cid="${a}"]` : '#hand .card');
+      case 'row': return all(`.row[data-side="${a}"][data-row="${b}"]`);
+      case 'rows': return all(`.row[data-side="${a}"]`);
+      case 'rowscore': return all(`.row[data-side="${a}"]${b ? `[data-row="${b}"]` : ''} .rowscore`);
+      case 'total': return all(`${panel} .score`);
+      case 'gems': return all(`${panel} .gems`);
+      case 'leader': return all(`${panel} .leader`);
+      case 'panel': return all(panel);
+      case 'pass': return all('#pass-btn');
+      case 'hint': return all('#hint-btn');
+      case 'auto': return all('#auto-btn');
+      case 'help': return all('#help-btn');
+      case 'picker': return all(`#overlay .picker .card[data-cid="${a}"]`);
+      case 'overlay-go': return all('#overlay .actions button.primary');
+    }
+    return [];
+  }
+
+  // Called after every render() / overlay: the board was rebuilt, so spotlight what the step points at.
+  function tutAfterRender() {
+    const T = tut;
+    if (!T) return;
+    document.querySelectorAll('.tut-focus, .tut-off').forEach((el) => el.classList.remove('tut-focus', 'tut-do', 'tut-off'));
+    const st = T.run.step;
+    const act = st.kind === 'act';
+    const doing = act && T.run.phase === 'do';
+    const keys = act && T.run.phase === 'result' ? st.then : st.focus;
+    keys.forEach((k) => tutResolve(k).forEach((el) => { el.classList.add('tut-focus'); if (doing) el.classList.add('tut-do'); }));
+    $('#hand').classList.toggle('tut-dim', doing && keys.some((k) => k.startsWith('hand:')));
+    const canPass = !!state && T.run.allowsAny(state, (a) => a.type === 'pass');
+    $('#pass-btn').classList.toggle('tut-off', !canPass);
+    const hc = $('#hand .tut-focus'); // keep the card to play in view on a crowded phone hand
+    if (hc) {
+      const hand = $('#hand'), a = hc.getBoundingClientRect(), b = hand.getBoundingClientRect();
+      if (a.left < b.left || a.right > b.right) hand.scrollLeft += (a.left + a.width / 2) - (b.left + b.width / 2);
+    }
+  }
+
+  // ---------- the rules cheat-sheet ----------
+  function hideDialog() { const d = $('#dialog'); d.hidden = true; d.replaceChildren(); d.onclick = null; }
+
+  function rulesBlock(b) {
+    if (b.t === 'p') return h('p', 'r-p', b.text);
+    const item = (it) => {
+      const row = h('div', 'r-item');
+      row.append(h('span', 'r-ico', it.icon));
+      const t = h('div', 'r-txt');
+      t.append(h('b', '', it.title), h('span', '', it.text));
+      row.append(t);
+      return row;
+    };
+    if (b.t === 'list') { const l = h('div', 'r-list'); b.items.forEach((it) => l.append(item(it))); return l; }
+    if (b.t === 'cards') {
+      const l = h('div', 'r-cards');
+      b.items.forEach((it) => {
+        const row = h('div', 'r-card');
+        const w = h('div', 'cardwrap');
+        w.append(cardEl({ uid: -1, id: it.id }, undefined, { still: true }));
+        const t = h('div', 'r-txt');
+        t.append(h('b', '', (it.icon ? it.icon + ' ' : '') + it.title), h('span', '', it.text));
+        row.append(w, t);
+        l.append(row);
+      });
+      return l;
+    }
+    if (b.t === 'leaders') {
+      const l = h('div', 'r-groups');
+      b.groups.forEach((g) => {
+        const grp = h('div', 'r-group');
+        grp.append(h('h4', '', `${g.crest} ${g.name}`));
+        const list = h('div', 'r-list');
+        g.items.forEach((it) => list.append(item(it)));
+        grp.append(list);
+        l.append(grp);
+      });
+      return l;
+    }
+    if (b.t === 'factions') {
+      const l = h('div', 'r-groups');
+      b.items.forEach((f) => {
+        const grp = h('div', 'r-group r-faction');
+        grp.append(h('h4', '', `${f.crest} ${f.name}`), h('p', 'r-p', f.blurb), h('p', 'r-fine', f.stats), h('p', 'r-fine', 'Leaders: ' + f.leaders.join(', ')));
+        l.append(grp);
+      });
+      return l;
+    }
+    return h('div');
+  }
+
+  function openRules(tabId) {
+    const d = $('#dialog');
+    const sections = window.Tutorial ? window.Tutorial.rules() : [];
+    const modal = h('div', 'modal rules');
+    const head = h('div', 'r-head');
+    const close = btn('✕', 'ghost small r-close', hideDialog);
+    close.setAttribute('aria-label', 'Close the rules');
+    head.append(h('h2', '', 'Rules'), close);
+    const tabs = h('div', 'r-tabs'); tabs.setAttribute('role', 'tablist');
+    const body = h('div', 'r-body'); body.setAttribute('role', 'tabpanel'); body.tabIndex = 0;
+    const show = (sec) => {
+      tabs.querySelectorAll('button').forEach((b) => {
+        const on = b.dataset.id === sec.id;
+        b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on));
+        if (on && b.scrollIntoView) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      });
+      body.replaceChildren(...sec.blocks.map(rulesBlock));
+      body.scrollTop = 0;
+    };
+    sections.forEach((sec) => {
+      const b = btn(`${sec.icon} ${sec.title}`, 'r-tab nosfx', () => show(sec));
+      b.dataset.id = sec.id; b.setAttribute('role', 'tab');
+      tabs.append(b);
+    });
+    const foot = h('div', 'actions');
+    if (!online && !tut && window.Tutorial) {
+      foot.append(btn('📖 Take the tutorial', 'ghost', () => {
+        const inGame = !!state && overlayMode !== 'setup' && overlayMode !== 'builder';
+        if (inGame) confirmDialog('Leave this game and start the tutorial?', 'Leave game', () => startTutorial(0));
+        else startTutorial(0);
+      }));
+    }
+    foot.append(btn('Close', 'primary', hideDialog));
+    modal.append(head, tabs, body, foot);
+    d.replaceChildren(modal);
+    d.hidden = false;
+    d.onclick = (e) => { if (e.target === d) hideDialog(); };
+    show(sections.find((s) => s.id === tabId) || sections[0]);
+    close.focus({ preventScroll: true });
+  }
+  $('#help-btn').addEventListener('click', () => openRules());
+  if (!window.Tutorial) $('#help-btn').hidden = true;
+
+  // ====================================================================
   // Keyboard, hooks, start
   // ====================================================================
   document.addEventListener('keydown', (e) => {
@@ -1779,6 +2203,9 @@
     getSeat: () => ME,
     isInGame: () => inGame,
     getServerUrl: serverUrl,
+    startTutorial,
+    isTutorial: () => !!tut,
+    getTutorial: () => (tut ? { lesson: tut.run.li, step: tut.run.si, phase: tut.run.phase, lessons: tut.run.lessonCount, settled: tut.settled, kind: tut.run.step.kind, focus: tut.run.step.focus, id: tut.run.lesson.id } : null),
   };
 
   loadChoices();
