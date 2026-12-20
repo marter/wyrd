@@ -8,7 +8,8 @@
 //
 // A lesson is { id, title, setup(), steps: [...] }. `setup()` builds a staged engine state (real cards,
 // no randomness). A step is either
-//   info:  { text, focus }                                  read it, press Next
+//   info:  { text, focus, try? }                            read it, press Next (`try: 'hint' | 'auto'` also lets
+//                                                           the player press that button for real)
 //   act:   { text, task, focus, allowed(action, state),     the player must do exactly one thing
 //            expect(state, before), ideal(state), result(state, before),
 //            reply: [spec...], replyNote(state, before), then: [focus], auto }
@@ -325,8 +326,8 @@
   lesson({
     id: 'tools', title: 'Tips and tools', setup: introBoard,
     steps: [
-      info('Stuck? 💡 Hint shows the best move and tells you why, without playing it. It works on your turn in a game against the computer.', ['hint']),
-      info('🤖 Auto lets the computer play your turns while you watch and read its reasoning. Switch it off any time to take over again.', ['auto']),
+      Object.assign(info('Stuck? 💡 Hint shows the best move and tells you why, without playing it. It works on your turn in a game against the computer. Press it now to see its pick for this board.', ['hint']), { try: 'hint' }),
+      Object.assign(info('🤖 Auto lets the computer play your turns while you watch and read its reasoning. Press it to see what it would play here. Switch it off any time to take over again.', ['auto']), { try: 'auto' }),
       info('Before each game choose an Easy, Normal or Hard opponent. Hard plans ahead and can give up a round on purpose, so expect a fight.', []),
       info('You can build your own deck with 🛠 Edit deck, or duel a friend with 🌐 Play online. Both are on the first screens.', []),
       info('The ? button during a game opens the rules cheat-sheet whenever you need a reminder. Good luck out there!', ['help']),

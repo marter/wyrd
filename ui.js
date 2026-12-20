@@ -101,7 +101,20 @@
   }
   const saveSetup = () => store.set(KEY_SETUP, saved);
   const saveDecks = () => store.set(KEY_DECKS, customDecks);
-  const playerName = () => { const n = store.get(KEY_NAME, ''); return typeof n === 'string' && n.trim() ? n.trim().slice(0, 20) : 'Player'; };
+  // The name an online opponent sees. First visit: a made-up one ("Amber Fox"), so two new players are never both "Player".
+  const NAME_ADJ = ['Amber', 'Ashen', 'Bold', 'Cinder', 'Dusk', 'Ember', 'Frost', 'Gilded', 'Hollow', 'Iron', 'Jade', 'Moss', 'Night', 'Oak', 'Quick', 'Raven', 'Silver', 'Storm', 'Thorn', 'Wild'];
+  const NAME_NOUN = ['Badger', 'Crow', 'Drake', 'Elk', 'Fox', 'Hare', 'Heron', 'Lynx', 'Marten', 'Newt', 'Otter', 'Owl', 'Pike', 'Stag', 'Toad', 'Viper', 'Wolf', 'Wren'];
+  let madeUpName = null;
+  const randomName = () => madeUpName || (madeUpName = `${NAME_ADJ[Math.floor(Math.random() * NAME_ADJ.length)]} ${NAME_NOUN[Math.floor(Math.random() * NAME_NOUN.length)]}`);
+  const cleanName = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 20) : '');
+  const playerName = () => {
+    const n = cleanName(store.get(KEY_NAME, ''));
+    if (n) return n;
+    const made = randomName();
+    store.set(KEY_NAME, made);
+    return made;
+  };
+  const saveName = (v) => store.set(KEY_NAME, cleanName(v) || randomName());
   const leaderChoice = (f) => saved.leaders[f] || C.leaderFor(f)[0].id;
 
   // ====================================================================
@@ -689,7 +702,7 @@
       nameInput.type = 'text'; nameInput.maxLength = 20; nameInput.value = playerName();
       nameInput.autocomplete = 'nickname'; nameInput.spellcheck = false;
       nameInput.setAttribute('aria-label', 'Your name');
-      nameInput.addEventListener('change', () => store.set(KEY_NAME, nameInput.value.trim().slice(0, 20) || 'Player'));
+      nameInput.addEventListener('change', () => saveName(nameInput.value));
       const row = h('label', 'namerow');
       row.append(h('span', 'cl', 'Your name'), nameInput);
       middle.push(row);
@@ -718,13 +731,13 @@
     if (!isOnline) {
       actions.append(btn('⚔️ Play', 'primary', () => startGame(f, setup.leader)));
     } else {
-      const go = (kind, code) => { store.set(KEY_NAME, (nameInput.value.trim().slice(0, 20)) || 'Player'); beginOnline(kind, code); };
+      const go = (kind, code) => { saveName(nameInput.value); beginOnline(kind, code); };
       if (setup.joinCode) {
         actions.append(btn(`Join room ${setup.joinCode}`, 'primary', () => go('join', setup.joinCode)),
           btn('Create a room instead', 'ghost', () => { setup.joinCode = null; go('create'); }));
       } else {
         actions.append(btn('Create room', 'primary', () => go('create')),
-          btn('Join with code', 'ghost', () => { store.set(KEY_NAME, nameInput.value.trim().slice(0, 20) || 'Player'); joinScreen(); }));
+          btn('Join with code', 'ghost', () => { saveName(nameInput.value); joinScreen(); }));
       }
     }
     overlayMode = 'setup';
@@ -1018,7 +1031,7 @@
   }
 
   function hintAllowed() {
-    if (online || tut || !state || auto || overlayMode === 'setup' || overlayMode === 'builder') return false;
+    if (online || (tut && tut.run.step.try !== 'hint') || !state || auto || overlayMode === 'setup' || overlayMode === 'builder') return false;
     if (state.phase !== 'playing') return false;
     if (state.pending) return state.pending.player === ME;
     return state.turn === ME && !inflight;
@@ -1048,7 +1061,8 @@
     const play = btn('Play it', 'primary small', () => playHint());
     const dismiss = btn('Dismiss', 'ghost small', () => { clearHint(); render(); });
     const acts = h('div', 'hint-actions');
-    acts.append(play, dismiss);
+    if (!tut) acts.append(play); // the tutorial board is scripted: the hint only explains, it never plays
+    acts.append(dismiss);
     const plain = d.kind === 'action' && d.action && d.action.type === 'play';
     showDecision(d, { title: plain ? '💡 Hint' : '💡 Hint: ' + decisionLabel(d), extra: [acts] });
     hintInPreview = true;
@@ -1284,14 +1298,16 @@
 
   function renderAuto() {
     const b = $('#auto-btn');
-    b.querySelector('.lbl').textContent = `Auto: ${auto ? 'on' : 'off'}`;
-    b.classList.toggle('on', auto);
-    b.setAttribute('aria-pressed', String(auto));
-    b.disabled = !!tut;
+    const on = auto || !!(tut && tut.autoDemo);
+    b.querySelector('.lbl').textContent = `Auto: ${on ? 'on' : 'off'}`;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.disabled = !!tut && tut.run.step.try !== 'auto';
   }
 
   $('#auto-btn').addEventListener('click', () => {
-    if (online || tut) return;
+    if (online) return;
+    if (tut) return tutToggleAutoDemo();
     auto = !auto;
     clearTimeout(autoTimer); clearTimeout(nextTimer);
     clearHint();
@@ -1840,6 +1856,7 @@
     const T = tut;
     tutClearTimers();
     state = T.run.start(li, si);
+    T.autoDemo = false;
     T.acted = null; T.result = ''; T.note = ''; T.nudge = '';
     resetGameUi();
     render();
@@ -1902,10 +1919,32 @@
     }
   }
 
+  // Hint and Auto are live in the "Tips and tools" lesson, but the board is scripted, so they only explain:
+  // Hint shows its pick (without a "Play it" button) and Auto shows what it would play, then stops.
+  function tutToggleAutoDemo() {
+    const T = tut;
+    if (!T || T.run.step.try !== 'auto' || !state || state.phase !== 'playing') return;
+    T.autoDemo = !T.autoDemo;
+    if (T.autoDemo) {
+      let d;
+      try { d = Ai.decide(state, ME, { level: 'hard' }); } catch (e) { T.autoDemo = false; return; }
+      showDecision(d, { title: '🤖 Auto-play (demo)', extra: [h('p', 'demo-note', 'In a real game it plays this move for you after a short pause. Here it only shows its choice.')] });
+    } else clearPreview();
+    sfxNow('click');
+    render();
+  }
+  function tutClearTry() {
+    const T = tut;
+    if (!T) return;
+    if (T.autoDemo) { T.autoDemo = false; clearPreview(); }
+    clearHint();
+  }
+
   function tutAdvance() {
     const T = tut;
     if (!T) return;
     clearTimeout(T.advTimer); T.advTimer = null;
+    tutClearTry();
     const adv = T.run.advance();
     T.result = ''; T.note = ''; T.nudge = '';
     if (adv.kind === 'end') return tutFinish();
@@ -2011,8 +2050,9 @@
     const showResult = done && !!(T.result || T.note);
     c.text.textContent = showResult ? '' : run.text(state) + (isTouch && run.li === 1 && run.si === 0 ? ' On a touch screen, tap a card once to read it and again to play it.' : '');
     c.text.hidden = showResult;
-    c.task.textContent = act && !done ? '👉 ' + run.task(state) : '';
-    c.task.hidden = !(act && !done);
+    const tryIt = !act && st.try ? `👉 Try it: press ${st.try === 'hint' ? '💡 Hint' : '🤖 Auto'}.` : '';
+    c.task.textContent = act && !done ? '👉 ' + run.task(state) : tryIt;
+    c.task.hidden = !((act && !done) || tryIt);
     c.result.replaceChildren();
     if (showResult) {
       if (T.result) c.result.append(h('p', 'c-res', '✓ ' + T.result));
@@ -2075,7 +2115,7 @@
     const act = st.kind === 'act';
     const doing = act && T.run.phase === 'do';
     const keys = act && T.run.phase === 'result' ? st.then : st.focus;
-    keys.forEach((k) => tutResolve(k).forEach((el) => { el.classList.add('tut-focus'); if (doing) el.classList.add('tut-do'); }));
+    keys.forEach((k) => tutResolve(k).forEach((el) => { el.classList.add('tut-focus'); if (doing || st.try) el.classList.add('tut-do'); }));
     $('#hand').classList.toggle('tut-dim', doing && keys.some((k) => k.startsWith('hand:')));
     const canPass = !!state && T.run.allowsAny(state, (a) => a.type === 'pass');
     $('#pass-btn').classList.toggle('tut-off', !canPass);

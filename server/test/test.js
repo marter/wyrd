@@ -193,6 +193,21 @@ test('healthz, 404, and websocket origin enforcement', async () => {
   } finally { await srv.close(); }
 });
 
+test('two players with the same name are told apart', async () => {
+  const srv = await startServer();
+  try {
+    const a = await client(srv), b = await client(srv);
+    a.send({ type: 'create', name: 'Amber Fox', faction: 'north' });
+    const ja = await a.waitFor('joined');
+    b.send({ type: 'join', code: ja.code, name: 'amber fox', faction: 'monsters' });
+    await b.waitFor('joined');
+    const sa = await a.waitFor('state');
+    assert.strictEqual(sa.view.players[0].name, 'Amber Fox');
+    assert.strictEqual(sa.view.players[1].name, 'amber fox (2)');
+    assert.notStrictEqual(sa.view.players[0].name.toLowerCase(), sa.view.players[1].name.toLowerCase());
+  } finally { await srv.close(); }
+});
+
 test('create / join basics and input validation', async () => {
   const srv = await startServer();
   try {

@@ -421,4 +421,15 @@ test('cheat-sheet text is short and plain', () => {
   }
 });
 
+test('"try" steps point at the button they let the player press', () => {
+  const tools = Tutorial.lessons.find((l) => l.id === 'tools');
+  const tries = tools.steps.filter((st) => st.try);
+  assert.deepStrictEqual(tries.map((st) => st.try), ['hint', 'auto']);
+  for (const st of tries) {
+    assert.strictEqual(st.kind, 'info', 'a try step is a normal info step: Next always works');
+    assert.deepStrictEqual(st.focus, [st.try]);
+  }
+  for (const l of Tutorial.lessons) for (const st of l.steps) if (st.try) assert.strictEqual(l.id, 'tools');
+});
+
 console.log(`\n${passed} tutorial tests passed`);
