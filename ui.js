@@ -36,7 +36,8 @@
   let autoTimer = null;
   let nextTimer = null;   // auto-advances the round-over screen
   let flashTimer = null;
-  let overlayMode = null; // 'setup' | 'builder' | 'medic' | 'round' | 'lobby' | null
+  let overlayMode = null; // 'setup' | 'builder' | 'collection' | 'medic' | 'round' | 'lobby' | null
+  let collectionBack = null; // where the Collection screen returns to (leaderStep, or the victory overlay)
   let ambientNow;         // last weather ambience requested from Sound
   let hint = null;        // { d: decision } while a hint is highlighted
   let hintInPreview = false; // the preview panel currently shows the hint
@@ -734,7 +735,8 @@
     }
 
     const actions = h('div', 'actions');
-    actions.append(btn('← Back', 'ghost', factionStep), btn('🛠 Edit deck', 'ghost', () => deckBuilder(f)));
+    actions.append(btn('← Back', 'ghost', factionStep), btn('🛠 Edit deck', 'ghost', () => deckBuilder(f)),
+      btn('📚 Collection', 'ghost', () => collectionScreen(f, leaderStep)));
     if (!isOnline) {
       actions.append(btn('⚔️ Play', 'primary', () => startGame(f, setup.leader)));
     } else {
@@ -898,6 +900,87 @@
     refresh();
   }
 
+  // ---------- collection: the cards of one house that can be won, owned or still hidden ----------
+  // `back` is where Back / Esc return to; `fresh` is a card id to highlight (the one just won).
+  function collectionScreen(f, back, fresh) {
+    const pool = C.UNLOCKS[f];
+    const ids = Object.keys(pool);
+    const found = ids.filter((id) => owned[id] > 0).length;
+    const copies = ids.reduce((a, id) => a + Math.min(owned[id] || 0, pool[id].max), 0);
+    const totalCopies = ids.reduce((a, id) => a + pool[id].max, 0);
+    const HOW = `Win games with ${C.DECKS[f].name} to find them. Harder opponents drop rarer cards.`;
+
+    const prev = h('div', 'bprev');
+    const hint = () => prev.replaceChildren(h('p', 'hint', isTouch ? 'Tap a card to read it.' : 'Hover a card to read it.'));
+    hint();
+    const showOwned = (d) => {
+      prev.replaceChildren();
+      const wrap = h('div', 'cardwrap');
+      wrap.append(cardEl({ uid: -1, id: d.id }, undefined, { still: true }));
+      const t = h('div', 'txt');
+      t.append(h('h3', '', d.name), h('p', 'rar ' + d.rarity, `${cap(d.rarity)} · ${Math.min(owned[d.id], pool[d.id].max)} of ${pool[d.id].max} copies`));
+      C.describe(d).forEach((line) => t.append(h('p', '', line)));
+      prev.append(wrap, t);
+    };
+    const showLocked = (rarity) => {
+      prev.replaceChildren(h('div', 'lockbig ' + rarity, '?'),
+        h('h3', '', `Locked ${rarity} card`), h('p', '', HOW.replace('find them', 'find it')));
+    };
+
+    const grid = h('div', 'bgrid');
+    ['common', 'rare', 'legendary'].forEach((rarity) => {
+      const inRarity = ids.filter((id) => pool[id].rarity === rarity);
+      if (!inRarity.length) return;
+      const got = inRarity.filter((id) => owned[id] > 0).length;
+      grid.append(h('h3', 'bgroup rar ' + rarity, `${cap(rarity)} · ${got}/${inRarity.length}`));
+      const wrap = h('div', 'btiles');
+      inRarity.sort((a, b) => C.get(a).name.localeCompare(C.get(b).name)).forEach((id) => {
+        const tile = h('div', 'tile in');
+        if (owned[id] > 0) {
+          const d = C.get(id);
+          tile.classList.add('won');
+          if (id === fresh) tile.classList.add('fresh');
+          const face = cardEl({ uid: -1, id }, undefined, { still: true });
+          face.addEventListener('mouseenter', () => { if (!isTouch) showOwned(d); });
+          face.addEventListener('click', () => showOwned(d));
+          tile.append(face, h('span', 'qn', `${Math.min(owned[id], pool[id].max)}/${pool[id].max}`));
+        } else {
+          tile.classList.add('locked');
+          const face = h('div', 'lock ' + rarity);
+          face.tabIndex = 0;
+          face.setAttribute('role', 'img');
+          face.setAttribute('aria-label', `Locked ${rarity} card`);
+          face.append(h('span', 'q', '?'), h('span', 'lr', rarity));
+          face.addEventListener('mouseenter', () => { if (!isTouch) showLocked(rarity); });
+          face.addEventListener('click', () => showLocked(rarity));
+          tile.append(face, h('span', 'qn', `0/${pool[id].max}`));
+        }
+        wrap.append(tile);
+      });
+      grid.append(wrap);
+    });
+
+    const head = h('div', 'step-head');
+    head.append(h('span', 'step-crest', C.DECKS[f].crest), h('h2', '', `${C.DECKS[f].name} — collection`));
+    const sum = h('div', 'sumbar');
+    const chip = (label, val, of) => { const c = h('div', 'chip'); c.append(h('span', 'cl', label), h('b', '', val), h('span', 'co', of)); return c; };
+    sum.append(chip('Found', `${found}`, `/ ${ids.length}`), chip('Copies', `${copies}`, `/ ${totalCopies}`));
+    const bhead = h('div', 'bhead');
+    bhead.append(head, sum);
+    const note = h('p', 'found-note', found === ids.length && copies === totalCopies
+      ? '🎁 Collection complete: you have every copy of every card for this house.'
+      : `🎁 ${HOW} You can add what you find from Edit deck.`);
+    const body = h('div', 'bbody');
+    body.append(grid, prev);
+    const foot = h('div', 'actions');
+    foot.append(btn('← Back', 'primary', back));
+
+    collectionBack = back;
+    overlayMode = 'collection';
+    const modal = showOverlay(bhead, note, body, foot);
+    modal.classList.add('builder', 'collection');
+  }
+
   function medicPicker() {
     const forced = state.pending && state.pending.source === 'leader'; // a leader's revival cannot be declined
     const picker = h('div', 'picker');
@@ -949,8 +1032,11 @@
       if (gameReward) { owned[gameReward] = (owned[gameReward] || 0) + 1; saveOwned(); }
     }
     const box = h('div', 'reward');
+    const seeAll = () => btn('📚 Collection', 'ghost small', () => { clearTimeout(nextTimer); collectionScreen(setup.faction, roundOverlay, gameReward); });
     if (!gameReward) {
-      box.append(h('p', 'rtitle', '🎁 Collection complete'), h('p', 'fine', `You have found every card for ${C.DECKS[setup.faction].name}.`));
+      const t = h('div', 'txt');
+      t.append(h('p', 'rtitle', '🎁 Collection complete'), h('p', 'fine', `You have found every card for ${C.DECKS[setup.faction].name}.`), seeAll());
+      box.append(t);
       return box;
     }
     const d = C.get(gameReward), n = owned[gameReward], max = C.UNLOCKS[setup.faction][gameReward].max;
@@ -959,7 +1045,7 @@
     const t = h('div', 'txt');
     t.append(h('p', 'rtitle', `🎁 New card · ${cap(d.rarity)}`), h('h3', '', d.name),
       h('p', 'fine', n > 1 ? `Copy ${n} of ${max}.` : 'Added to your collection.'),
-      h('p', 'fine', 'Add it to your deck from Edit deck.'));
+      h('p', 'fine', 'Add it to your deck from Edit deck.'), seeAll());
     box.classList.add(d.rarity);
     box.append(wrap, t);
     return box;
@@ -1067,7 +1153,7 @@
   }
 
   function hintAllowed() {
-    if (online || (tut && tut.run.step.try !== 'hint') || !state || auto || overlayMode === 'setup' || overlayMode === 'builder') return false;
+    if (online || (tut && tut.run.step.try !== 'hint') || !state || auto || overlayMode === 'setup' || overlayMode === 'builder' || overlayMode === 'collection') return false;
     if (state.phase !== 'playing') return false;
     if (state.pending) return state.pending.player === ME;
     return state.turn === ME && !inflight;
@@ -1354,7 +1440,7 @@
     if (!auto) clearPreview();
     if (overlayMode === 'medic' && auto) hideOverlay(); // auto-play will pick the revive itself
     render();
-    if (overlayMode === 'setup' || overlayMode === 'builder') return;
+    if (overlayMode === 'setup' || overlayMode === 'builder' || overlayMode === 'collection') return;
     if (state.phase !== 'playing') roundOverlay(); // refresh the countdown line
     else afterChangeLocal();
   });
@@ -2241,7 +2327,7 @@
     const foot = h('div', 'actions');
     if (!online && !tut && window.Tutorial) {
       foot.append(btn('📖 Take the tutorial', 'ghost', () => {
-        const inGame = !!state && overlayMode !== 'setup' && overlayMode !== 'builder';
+        const inGame = !!state && overlayMode !== 'setup' && overlayMode !== 'builder' && overlayMode !== 'collection';
         if (inGame) confirmDialog('Leave this game and start the tutorial?', 'Leave game', () => startTutorial(0));
         else startTutorial(0);
       }));
@@ -2265,6 +2351,7 @@
     if (!$('#dialog').hidden) { $('#dialog').hidden = true; $('#dialog').replaceChildren(); return; }
     if (!$('#emotes').hidden) { $('#emotes').hidden = true; return; }
     if (overlayMode === 'builder') return leaderStep();
+    if (overlayMode === 'collection' && collectionBack) return collectionBack();
     if (targeting) { targeting = null; armed = null; if (state) render(); }
   });
 

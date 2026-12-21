@@ -79,6 +79,8 @@ decks in the browser (`localStorage`; it works without it too).
   opponent's level (Easy mostly commons, Hard many more rares and legendaries; `Cards.REWARD_ODDS`). The victory screen
   shows the card; it is then in that house's collection in the deck builder (marked with a gold glow), up to its copy
   limit, and a card you already own the maximum of is never dropped again. Online and tutorial wins give nothing.
+  **📚 Collection** (on the leader step, and on the victory screen) lists a house's unlockable cards by rarity: the
+  ones you own with their copies (tap or hover to read), the rest as face-down `?` silhouettes with how to get them.
   Owned cards are stored in the browser (`wyrd.owned`); the online server trusts them (there are no accounts), and the
   engine plays any real card. In code: `Cards.rollReward`, `Cards.collection(faction, owned)`, `Cards.validateDeck(faction, counts, owned)`.
 - **Sound:** every effect is synthesized live (`sound.js`, WebAudio, no files): cards, spies, medics,
