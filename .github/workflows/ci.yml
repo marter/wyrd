@@ -1,0 +1,37 @@
+name: CI
+
+# The same gate AGENTS.md asks for before a PR. No secrets and no deploy: shipping stays `./deploy.sh`.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Rules, content, art, sound, tutorial
+        run: node test.js && node test-content.js && node test-art.js && node test-sound.js && node test-tutorial.js
+      - name: Online client
+        run: node test-net.js
+      - name: Game server
+        working-directory: server
+        run: npm ci && npm test
+      - name: AI (quick)
+        run: node test-ai.js
+        env:
+          WYRD_QUICK: '1'
