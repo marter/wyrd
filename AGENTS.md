@@ -4,7 +4,8 @@ An original three-row card game (Gwent-like mechanics, own cards, factions and r
 no build step, no client dependencies; classic `<script>` tags so it also runs from `file://`.
 
 - **Prod:** https://wyrd.martinteran.me (static files, uploaded by `./deploy.sh`)
-- **Repo:** github.com/marter/wyrd (public). `main` is not protected and there is no CI.
+- **Repo:** github.com/marter/wyrd (public). `main` is not protected. CI (`.github/workflows/ci.yml`) runs the test gate
+  on every PR and push to `main` but never deploys; a nightly run does the full `test-ai.js`. Deploys stay manual.
 - **Work on a branch and open a PR**, never commit to `main`. "Ship it" means the `ship` skill.
 
 ## Layout
