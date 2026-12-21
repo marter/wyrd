@@ -44,7 +44,7 @@ function cleanDeck(deck, faction) {
     out[k] = deck[k];
   }
   if (typeof Cards.validateDeck === 'function') {
-    const v = Cards.validateDeck(faction, out);
+    const v = Cards.validateDeck(faction, out, 'all'); // unlocks live in the player's browser: the server trusts them
     if (!v.ok) throw new ProtoError('bad_deck', String(v.errors[0] || 'invalid deck').slice(0, 120));
   }
   return out;

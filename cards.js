@@ -78,6 +78,23 @@
     boar:       U('Tusked Boar', 5, 'melee'),
     wyvern:     U('Cliff Wyvern', 6, 'ranged'),
 
+    // ---- Unlockable cards: not in the base collection; found by winning games (see UNLOCKS) ----
+    drummer:    U('Marcher Drummer', 2, 'melee', { ability: 'morale' }),
+    vanguard:   U('Azure Vanguard', 5, 'melee', { ability: 'bond', bond: 'azure' }),
+    surgeon:    U('Battle Surgeon', 3, 'ranged', { ability: 'medic' }),
+    trebuchet:  U('Great Trebuchet', 9, 'siege'),
+    isolde:     H('Dame Isolde Fenn', 11, 'siege'),
+    howler:     U('Moonlit Howler', 3, 'melee', { ability: 'morale' }),
+    ghoul_alpha:U('Ghoul Alpha', 3, 'melee', { ability: 'bond', bond: 'ghoul' }),
+    spore_seer: U('Spore Seer', 3, 'ranged', { ability: 'medic' }),
+    troll:      U('Cave Troll', 9, 'siege'),
+    wyrm:       H('The Ashen Wyrm', 12, 'siege'),
+    sergeant:   U('Halberd Sergeant', 3, 'melee', { ability: 'rally', rally: 'halberd' }),
+    page:       U('Gilded Page', 2, 'ranged', { ability: 'morale' }),
+    seneschal:  U('Court Seneschal', 3, 'siege', { ability: 'medic' }),
+    double_agent: U('Double Agent', 7, 'siege', { ability: 'spy' }),
+    almeric:    H('Grand Duke Almeric', 11, 'ranged'),
+
     // ---- Neutral (any faction may field these) ----
     sellsword:  U('Wandering Sellsword', 5, 'melee'),
     hedge_witch:U('Hedge Witch', 3, 'ranged', { ability: 'medic' }),
@@ -142,6 +159,37 @@
     monsters: { ghoul: 4, imp: 4, hag: 4, cave_spider: 4, harpy: 3, boar: 2, wyvern: 1 },
     court: { courtier: 3, halberdier: 4, crossbow: 4, culverin: 3, jester: 3, bravo: 2, chambermaid: 2 },
   };
+  // Cards a player earns by winning games with that faction: { id: { max copies, rarity } }.
+  // They are not in collection() until owned (see collection(f, owned) and rollReward).
+  const UNLOCKS = {
+    north: {
+      drummer:   { max: 2, rarity: 'common' },
+      vanguard:  { max: 2, rarity: 'common' },
+      surgeon:   { max: 2, rarity: 'common' },
+      trebuchet: { max: 1, rarity: 'rare' },
+      isolde:    { max: 1, rarity: 'legendary' },
+    },
+    monsters: {
+      howler:      { max: 2, rarity: 'common' },
+      ghoul_alpha: { max: 2, rarity: 'common' },
+      spore_seer:  { max: 2, rarity: 'common' },
+      troll:       { max: 1, rarity: 'rare' },
+      wyrm:        { max: 1, rarity: 'legendary' },
+    },
+    court: {
+      sergeant:     { max: 2, rarity: 'common' },
+      page:         { max: 2, rarity: 'common' },
+      seneschal:    { max: 2, rarity: 'common' },
+      double_agent: { max: 1, rarity: 'rare' },
+      almeric:      { max: 1, rarity: 'legendary' },
+    },
+  };
+  // Chance (relative weights) of each rarity for a win against each computer level.
+  const REWARD_ODDS = {
+    easy:   { common: 80, rare: 18, legendary: 2 },
+    normal: { common: 62, rare: 30, legendary: 8 },
+    hard:   { common: 45, rare: 38, legendary: 17 },
+  };
   // Units any faction can field, and shared specials, with their copy limits.
   const NEUTRAL = { sellsword: 2, hedge_witch: 1, bard: 2, nameless: 1 };
   const SPECIALS = { horn: 3, wildfire: 2, frost: 3, fog: 3, rain: 3, clear: 2 };
@@ -159,6 +207,9 @@
     for (const id of Object.keys(extra)) {
       if (DEFS[id].kind === 'unit' && !DEFS[id].faction) DEFS[id].faction = key;
     }
+  }
+  for (const [key, pool] of Object.entries(UNLOCKS)) {
+    for (const [id, u] of Object.entries(pool)) { DEFS[id].faction = key; DEFS[id].rarity = u.rarity; }
   }
   for (const id of Object.keys(NEUTRAL)) DEFS[id].faction = 'neutral';
   for (const [id, def] of Object.entries(DEFS)) def.id = id;
@@ -178,6 +229,9 @@
     duelist: '🤺', physician: '💉', herald: '📜', jester: '🃏', mortar: '🧨', falconer: '🦜',
     sentinel: '🏰', bravo: '🥊', chambermaid: '🧹',
     lancer: '🐎', scout: '🔭', boar: '🐗', wyvern: '🐲',
+    drummer: '🥁', vanguard: '🔰', surgeon: '🩺', trebuchet: '🏗️', isolde: '🌟',
+    howler: '🌙', ghoul_alpha: '🦴', spore_seer: '🍄', troll: '🧌', wyrm: '🦎',
+    sergeant: '🪖', page: '🎀', seneschal: '📚', double_agent: '🕶️', almeric: '🏆',
     sellsword: '🪙', hedge_witch: '🌿', bard: '🎶', nameless: '🕯️',
     horn: '📯', wildfire: '🔥', frost: '❄️', fog: '🌫️', rain: '🌧️', clear: '☀️',
   };
@@ -213,24 +267,60 @@
   const factionKeys = () => Object.keys(DECKS);
   const isSpecial = (d) => d.kind !== 'unit';
 
-  // { id: maxCopies } for every card this faction may put in a deck.
-  function collection(factionKey) {
+  // { id: maxCopies } for every card this faction may put in a deck. `owned` ({ id: copies }, or 'all')
+  // adds the unlockable cards the player has found; without it only the base collection counts.
+  function collection(factionKey, owned) {
     if (!DECKS[factionKey]) throw new Error(`Unknown faction: ${factionKey}`);
     const out = {};
     for (const [id, n] of Object.entries(DECKS[factionKey].cards)) out[id] = n;
     for (const [id, n] of Object.entries(EXTRA[factionKey] || {})) out[id] = Math.max(n, out[id] || 0);
     for (const [id, n] of Object.entries(NEUTRAL)) out[id] = n;
     for (const [id, n] of Object.entries(SPECIALS)) out[id] = Math.max(n, out[id] || 0);
+    for (const [id, u] of Object.entries(UNLOCKS[factionKey] || {})) {
+      const n = owned === 'all' ? u.max : Math.min(u.max, (owned && Number.isInteger(owned[id]) && owned[id]) || 0);
+      if (n > 0) out[id] = n;
+    }
     return out;
+  }
+
+  // Cleans a stored { id: copies } of owned unlockable cards: unknown ids and bad counts are dropped.
+  function sanitizeOwned(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    for (const pool of Object.values(UNLOCKS)) {
+      for (const [id, u] of Object.entries(pool)) {
+        const n = has(raw, id) ? raw[id] : 0;
+        if (Number.isInteger(n) && n > 0) out[id] = Math.min(n, u.max);
+      }
+    }
+    return out;
+  }
+
+  // The card a win earns: random, weighted by rarity (REWARD_ODDS[level]), never more copies than a card's max.
+  // Returns an id, or null when this faction's unlockable cards are all owned. `rnd` is for tests.
+  function rollReward(factionKey, owned, level, rnd) {
+    const pool = UNLOCKS[factionKey];
+    if (!pool) return null;
+    rnd = rnd || Math.random;
+    const left = Object.keys(pool).filter((id) => ((owned && owned[id]) || 0) < pool[id].max);
+    if (!left.length) return null;
+    const odds = has(REWARD_ODDS, level) ? REWARD_ODDS[level] : REWARD_ODDS.normal;
+    const rarities = Object.keys(odds).filter((r) => left.some((id) => pool[id].rarity === r));
+    let x = rnd() * rarities.reduce((a, r) => a + odds[r], 0);
+    let rarity = rarities[rarities.length - 1];
+    for (const r of rarities) { if ((x -= odds[r]) < 0) { rarity = r; break; } }
+    const ids = left.filter((id) => pool[id].rarity === rarity);
+    return ids[Math.min(ids.length - 1, Math.floor(rnd() * ids.length))];
   }
   const defaultDeckCounts = (factionKey) => Object.assign({}, DECKS[factionKey].cards);
 
-  function validateDeck(factionKey, counts) {
+  // `owned` as in collection(): the decks of a player who has found nothing are checked against the base collection.
+  function validateDeck(factionKey, counts, owned) {
     const errors = [];
     const stats = { units: 0, specials: 0, heroes: 0, totalPower: 0, cards: 0 };
     if (!DECKS[factionKey]) return { ok: false, errors: [`Unknown faction: ${factionKey}`], stats };
     if (!counts || typeof counts !== 'object') return { ok: false, errors: ['Deck must be an {id: count} object'], stats };
-    const pool = collection(factionKey);
+    const pool = collection(factionKey, owned);
     for (const [id, n] of Object.entries(counts)) {
       const d = has(DEFS, id) ? DEFS[id] : null;
       if (!d) { errors.push(`Unknown card: ${id}`); continue; }
@@ -239,7 +329,9 @@
       if (!has(pool, id)) {
         errors.push(d.kind === 'unit' && d.faction !== 'neutral' && d.faction !== factionKey
           ? `${d.name} belongs to another faction`
-          : `${d.name} is not in this faction's collection`);
+          : has(UNLOCKS[factionKey] || {}, id)
+            ? `${d.name} is not unlocked yet`
+            : `${d.name} is not in this faction's collection`);
         continue;
       }
       if (n > pool[id]) errors.push(`${d.name}: ${n} copies but the collection has ${pool[id]}`);
@@ -257,8 +349,9 @@
   }
 
   // Deterministic order (card-table order) so equal counts give equal decks for a given seed.
+  // Ownership is the client's business (the deck builder) and the server's trust; the engine accepts any real card.
   function buildDeckFromCounts(factionKey, counts) {
-    const v = validateDeck(factionKey, counts);
+    const v = validateDeck(factionKey, counts, 'all');
     if (!v.ok) throw new Error(`Invalid deck: ${v.errors.join('; ')}`);
     const out = [];
     for (const id of Object.keys(DEFS)) for (let i = 0; i < (counts[id] || 0); i++) out.push(make(id));
@@ -300,7 +393,7 @@
   }
 
   return {
-    DEFS, DECKS, LEADERS, DECK_RULES, get, make, buildDeck, describe, ABILITY_TEXT,
+    DEFS, DECKS, LEADERS, DECK_RULES, UNLOCKS, REWARD_ODDS, sanitizeOwned, rollReward, get, make, buildDeck, describe, ABILITY_TEXT,
     leaderFor, leader, collection, defaultDeckCounts, validateDeck, buildDeckFromCounts, factionKeys,
   };
 });

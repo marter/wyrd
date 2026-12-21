@@ -74,6 +74,13 @@ decks in the browser (`localStorage`; it works without it too).
   specials, total power, heroes) and plain-English errors; **Save** is disabled while the deck is
   invalid. Tap or hover a card to read it. Custom decks are stored per faction; the opponent
   always plays its premade deck. In code: `Cards.validateDeck`, `Engine.newGame({ decks, leaders })`.
+- **Winning new cards:** every house has 5 unlockable cards (3 common, 1 rare, 1 legendary hero; `Cards.UNLOCKS`).
+  Each game you win against the computer drops one at random for the house you played, weighted by rarity and by the
+  opponent's level (Easy mostly commons, Hard many more rares and legendaries; `Cards.REWARD_ODDS`). The victory screen
+  shows the card; it is then in that house's collection in the deck builder (marked with a gold glow), up to its copy
+  limit, and a card you already own the maximum of is never dropped again. Online and tutorial wins give nothing.
+  Owned cards are stored in the browser (`wyrd.owned`); the online server trusts them (there are no accounts), and the
+  engine plays any real card. In code: `Cards.rollReward`, `Cards.collection(faction, owned)`, `Cards.validateDeck(faction, counts, owned)`.
 - **Sound:** every effect is synthesized live (`sound.js`, WebAudio, no files): cards, spies, medics,
   horns, weather (with a looping ambience while it is up), Wildfire, passing, round and game results.
   Use the 🔊 button and slider under the controls to mute or change the volume (remembered).
@@ -207,7 +214,7 @@ the step's `focus` keys (`hand:<card id>`, `row:me:melee`, `rowscore:opp`, `tota
 board with `Tutorial.stateAt`, which replays the earlier steps' ideal moves on the engine. In a lesson, a step is an info step
 (`text`, `focus`) or an action step (`task`, `allowed`, `expect`, `ideal`, `result`, `reply`, `replyNote`, `then`, `auto`).
 
-Browser storage: `wyrd.setup` (faction, leaders, level) and `wyrd.decks` and `wyrd.name` and `wyrd.tutorialDone` in `localStorage`;
+Browser storage: `wyrd.setup` (faction, leaders, level) and `wyrd.decks` and `wyrd.owned` and `wyrd.name` and `wyrd.tutorialDone` in `localStorage`;
 the online session `{code, token, seat}` in `sessionStorage` (per tab, so a refresh resumes the match).
 
 ## Hosting

@@ -354,6 +354,82 @@ test('leaders cannot stall the game: a player with an empty hand still auto-pass
 
 // ---------------------------------------------------------------- deck building
 
+// ---------------------------------------------------------------- unlockable cards
+
+test('every faction has unlockable cards that start out of the collection and can be owned', () => {
+  for (const f of Cards.factionKeys()) {
+    const pool = Cards.UNLOCKS[f];
+    assert.ok(pool && Object.keys(pool).length >= 3, `${f} unlocks`);
+    assert.ok(Object.values(pool).some((u) => u.rarity === 'legendary'), `${f} has a legendary`);
+    const base = Cards.collection(f);
+    for (const [id, u] of Object.entries(pool)) {
+      const d = Cards.DEFS[id];
+      assert.ok(d && d.faction === f && d.rarity === u.rarity && u.max >= 1, `${f} ${id}`);
+      assert.ok(!(id in base), `${id} is not in the base collection`);
+      assert.ok(!(id in Cards.DECKS[f].cards), `${id} is not in the premade deck`);
+      assert.strictEqual(u.rarity === 'legendary', d.hero === true, `${id}: legendary means hero`);
+      assert.strictEqual(Cards.collection(f, { [id]: 1 })[id], 1);
+      assert.strictEqual(Cards.collection(f, { [id]: 99 })[id], u.max, 'capped at max');
+      assert.strictEqual(Cards.collection(f, 'all')[id], u.max);
+    }
+  }
+});
+
+test('an unowned unlockable card is rejected with a clear message, an owned one is accepted', () => {
+  const counts = Object.assign({}, Cards.defaultDeckCounts('north'), { trebuchet: 1 });
+  const locked = Cards.validateDeck('north', counts);
+  assert.ok(!locked.ok);
+  assert.ok(locked.errors.some((e) => /Great Trebuchet is not unlocked yet/.test(e)), locked.errors.join('; '));
+  assert.ok(Cards.validateDeck('north', counts, { trebuchet: 1 }).ok);
+  assert.ok(Cards.validateDeck('north', counts, 'all').ok);
+  assert.ok(!Cards.validateDeck('north', Object.assign({}, counts, { drummer: 3 }), { drummer: 2, trebuchet: 1 }).ok, 'over the owned copies');
+  assert.ok(!Cards.validateDeck('court', Object.assign({}, Cards.defaultDeckCounts('court'), { trebuchet: 1 }), 'all').ok, 'another faction\'s unlock');
+  // the engine does not check ownership: it plays whatever deck it is given
+  const s = Engine.newGame({ factions: ['north', 'court'], decks: [counts, null], seed: 3 });
+  assert.ok([...s.players[0].hand, ...s.players[0].deck].some((c) => c.id === 'trebuchet'));
+});
+
+test('rollReward: weighted by rarity, never over the max, null when everything is owned', () => {
+  for (const f of Cards.factionKeys()) {
+    const pool = Cards.UNLOCKS[f];
+    const own = {};
+    const seen = {};
+    for (let i = 0; i < 200; i++) {
+      const id = Cards.rollReward(f, own, 'normal', undefined);
+      if (!id) break;
+      assert.ok(pool[id], `${id} is a ${f} unlock`);
+      own[id] = (own[id] || 0) + 1;
+      assert.ok(own[id] <= pool[id].max, `${id} over its max`);
+      seen[id] = 1;
+    }
+    const total = Object.values(pool).reduce((a, u) => a + u.max, 0);
+    assert.strictEqual(Object.values(own).reduce((a, n) => a + n, 0), total, 'all copies are eventually found');
+    assert.strictEqual(Cards.rollReward(f, own, 'hard'), null);
+  }
+  // a fixed roll picks the rarity by weight: a low roll is common, a top roll is legendary
+  assert.strictEqual(Cards.UNLOCKS.north[Cards.rollReward('north', {}, 'normal', () => 0)].rarity, 'common');
+  assert.strictEqual(Cards.rollReward('north', {}, 'normal', () => 0.999), 'isolde');
+  // once the legendary is owned the remaining odds renormalise instead of failing
+  assert.strictEqual(Cards.UNLOCKS.north[Cards.rollReward('north', { isolde: 1 }, 'hard', () => 0.999)].rarity, 'rare');
+  // harder opponents drop rarer cards
+  const rare = (level) => {
+    let n = 0, i = 0;
+    const rnd = () => ((i++ * 0.6180339887) % 1);
+    for (let k = 0; k < 2000; k++) if (Cards.UNLOCKS.court[Cards.rollReward('court', {}, level, rnd)].rarity !== 'common') n++;
+    return n;
+  };
+  assert.ok(rare('easy') < rare('normal') && rare('normal') < rare('hard'));
+});
+
+test('sanitizeOwned drops junk and clamps counts', () => {
+  assert.deepStrictEqual(Cards.sanitizeOwned(null), {});
+  assert.deepStrictEqual(Cards.sanitizeOwned('x'), {});
+  assert.deepStrictEqual(
+    Cards.sanitizeOwned({ drummer: 5, trebuchet: 1, kael: 1, horn: 2, wyrm: -1, almeric: 1.5, __proto__: 1 }),
+    { drummer: 2, trebuchet: 1 });
+});
+
+
 test('DECK_RULES and collection shape', () => {
   assert.deepStrictEqual(Object.keys(Cards.DECK_RULES).sort(), ['maxSpecials', 'minUnits']);
   assert.strictEqual(Cards.DECK_RULES.minUnits, 22);
