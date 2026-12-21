@@ -53,6 +53,17 @@ test('Art.has reports bespoke art, Art.fallback works for every def', () => {
   for (const def of Object.values(Cards.DEFS)) checkWellFormed(Art.fallback(def), 'fallback:' + def.id);
 });
 
+test('every unlockable card has bespoke art that renders (not the emblem fallback)', () => {
+  for (const pool of Object.values(Cards.UNLOCKS)) {
+    for (const id of Object.keys(pool)) {
+      assert.strictEqual(Art.has(id), true, `${id} has bespoke art`);
+      const svg = Art.svg(id);
+      checkWellFormed(svg, id);
+      assert.ok(!svg.includes('M50,20L76,28L76,54'), `${id} fell back to the procedural emblem (its scene threw)`);
+    }
+  }
+});
+
 test('unknown / odd ids never throw and still give valid SVG', () => {
   for (const id of ['nope', '', 'a b', '<script>', '../x', 'x"y', null, undefined, 42, '__proto__', 'constructor', 'toString']) {
     let s;
