@@ -236,7 +236,9 @@ class Room {
   }
 
   gameOpts(a, b) {
-    const opts = { names: [a.name, b.name], factions: [a.faction, b.faction] };
+    // Two players who typed the same name get told apart in the log and on the scoreboard.
+    const same = a.name.toLowerCase() === b.name.toLowerCase();
+    const opts = { names: [a.name, same ? `${b.name.slice(0, NAME_MAX - 4)} (2)` : b.name], factions: [a.faction, b.faction] };
     if (a.deck || b.deck) opts.decks = [a.deck, b.deck];
     if (a.leader || b.leader) opts.leaders = [a.leader, b.leader];
     return opts;

@@ -674,7 +674,7 @@ button.small { padding: 6px 12px; font-size: 11px; min-height: 32px; }
   #seen { display: none; }
   .leader { margin-top: 5px; min-height: 40px; padding: 3px 6px; gap: 6px; }
   .leader .licon { width: 24px; height: 24px; font-size: 15px; }
-  .leader .lname { font-size: 10.5px; letter-spacing: 0; }
+  .leader .lname { font-size: 10.5px; letter-spacing: 0; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.1; }
   .leader .lstate { font-size: 9px; letter-spacing: .1em; }
   #infobar { display: flex; flex-direction: column; justify-content: center; gap: 2px; grid-column: 1; grid-row: 4; padding: 4px 4px 0 12px; min-width: 0; }
   #status { text-align: left; font-size: 12px; min-height: 0; }
@@ -926,7 +926,10 @@ body.tut-on #pass-btn.tut-off.tut-focus { opacity: 1; filter: none; }
   /* the board takes whatever height is left and sizes its cards to fit, so nothing can overflow */
   body.tut-on #board { container-type: size; }
   body.tut-on #board .row { --ch: clamp(24px, calc((100cqh - 92px) / 6), 58px); }
-  body.tut-on #preview { max-height: 72px; padding: 6px 10px; }
+  /* The card / hint panel floats over the top of the board instead of squeezing it, so the rows keep their size. */
+  body.tut-on #preview { max-height: 72px; padding: 6px 10px; grid-row: 2; align-self: start; margin-top: 8px; z-index: 6;
+    background: var(--panel); box-shadow: 0 6px 18px rgba(0,0,0,.6); }
+  body.tut-on #preview:has(.hint-actions), body.tut-on #preview:has(.demo-note) { max-height: 150px; }
   body.tut-on #preview .pv .cardwrap { display: none; }
   body.tut-on #preview p.meta { display: none; }
   body.tut-on #hand { padding-top: 16px; }
@@ -959,3 +962,5 @@ body.tut-on #pass-btn.tut-off.tut-focus { opacity: 1; filter: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+#preview .demo-note { color: var(--muted); font-size: 12px; font-style: italic; }

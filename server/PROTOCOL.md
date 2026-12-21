@@ -16,7 +16,7 @@ Who moves first is decided by the engine from the seed; a rematch re-rolls the s
 | message | fields | notes |
 |---|---|---|
 | `create` | `name?` (string, max 20), `faction`, `leader?`, `deck?` | makes a room; replies `joined` |
-| `join` | `code`, `name?`, `faction`, `leader?`, `deck?` | code is 4 chars, case-insensitive; game starts when seat 1 joins |
+| `join` | `code`, `name?`, `faction`, `leader?`, `deck?` | code is 4 chars, case-insensitive; game starts when seat 1 joins. If both players chose the same name (ignoring case), the joiner appears as `<name> (2)` in the game |
 | `reconnect` | `code`, `token` | resume a seat; replies `joined` (`resumed:true`), `opponent`, `state` |
 | `action` | `action` | `{type:'pass'}`, `{type:'play', card, row?}`, `{type:'leader', row?}`; passed straight to `Engine.act` |
 | `medic` | `uid` (integer or null) | resolves `view.pending` (medic or leader revive) via `Engine.resolveMedic` |
