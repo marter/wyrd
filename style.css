@@ -524,6 +524,16 @@ button.small { padding: 6px 12px; font-size: 11px; min-height: 32px; }
 .tile { --ch: 100px; display: flex; flex-direction: column; align-items: center; gap: 6px; opacity: .55; transition: opacity .15s; }
 .tile.in { opacity: 1; }
 .tile .card { cursor: pointer; }
+.tile.won .card { box-shadow: 0 0 0 2px var(--gold-lo), 0 0 12px rgba(214, 170, 80, .35); }
+.found { padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); }
+.found-note { margin: 4px 0 2px; font-size: 12px; color: var(--muted); font-style: italic; }
+.reward { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 10px auto; padding: 10px 14px; max-width: 360px; text-align: left; border: 1px solid var(--gold-lo); border-radius: 10px; background: #17110b; }
+.reward.legendary { border-color: var(--gold-hi); box-shadow: 0 0 18px rgba(240, 200, 100, .35); }
+.reward.rare { box-shadow: 0 0 12px rgba(214, 170, 80, .2); }
+.rcard { --ch: 120px; flex: none; display: flex; }
+.reward .txt h3 { margin: 0 0 4px; font-family: var(--display); color: var(--gold-hi); font-size: 15px; }
+.reward .txt p { margin: 0 0 4px; }
+.reward .rtitle { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); }
 .qty { display: flex; align-items: center; justify-content: center; gap: 2px; }
 .qbtn { width: 40px; height: 40px; padding: 0; font-size: 20px; letter-spacing: 0; border-radius: 8px; line-height: 1; }
 .qn { min-width: 38px; text-align: center; font-family: var(--display); font-weight: 700; font-size: 12px; color: var(--gold-hi); }

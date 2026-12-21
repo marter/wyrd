@@ -65,6 +65,7 @@
   };
   const KEY_SETUP = 'wyrd.setup';  // { faction, level, leaders: { factionKey: leaderId } }
   const KEY_DECKS = 'wyrd.decks';  // { factionKey: { cardId: count } }
+  const KEY_OWNED = 'wyrd.owned';  // { cardId: copies } of the unlockable cards won so far
   const KEY_NAME = 'wyrd.name';    // the name shown to an online opponent
   const KEY_TUT = 'wyrd.tutorialDone'; // the tutorial was finished (or exited at its end screen)
 
@@ -80,6 +81,8 @@
   const setup = { faction: null, leader: null, mode: 'local', joinCode: null };
   let saved = { faction: null, level: 'normal', leaders: {} };
   let customDecks = {};
+  let owned = {};        // unlockable cards found by winning (Cards.UNLOCKS)
+  let gameReward;        // the card the current local game's win earned: undefined = not decided yet, null = none left
 
   function loadChoices() {
     const s = store.get(KEY_SETUP, null);
@@ -92,15 +95,18 @@
         }
       }
     }
+    owned = C.sanitizeOwned(store.get(KEY_OWNED, null));
     const d = store.get(KEY_DECKS, null);
     if (d && typeof d === 'object') {
       for (const [f, counts] of Object.entries(d)) {
-        if (C.DECKS[f] && C.validateDeck(f, counts).ok) customDecks[f] = counts; // ignore anything stale or corrupt
+        if (C.DECKS[f] && C.validateDeck(f, counts, owned).ok) customDecks[f] = counts; // ignore anything stale or corrupt
       }
     }
   }
   const saveSetup = () => store.set(KEY_SETUP, saved);
   const saveDecks = () => store.set(KEY_DECKS, customDecks);
+  const saveOwned = () => store.set(KEY_OWNED, owned);
+  const foundCount = (f) => Object.keys(C.UNLOCKS[f] || {}).filter((id) => owned[id] > 0).length;
   // The name an online opponent sees. First visit: a made-up one ("Amber Fox"), so two new players are never both "Player".
   const NAME_ADJ = ['Amber', 'Ashen', 'Bold', 'Cinder', 'Dusk', 'Ember', 'Frost', 'Gilded', 'Hollow', 'Iron', 'Jade', 'Moss', 'Night', 'Oak', 'Quick', 'Raven', 'Silver', 'Storm', 'Thorn', 'Wild'];
   const NAME_NOUN = ['Badger', 'Crow', 'Drake', 'Elk', 'Fox', 'Hare', 'Heron', 'Lynx', 'Marten', 'Newt', 'Otter', 'Owl', 'Pike', 'Stag', 'Toad', 'Viper', 'Wolf', 'Wren'];
@@ -684,7 +690,7 @@
     const custom = customDecks[f];
     const info = h('div', 'deckline');
     if (custom) {
-      const v = C.validateDeck(f, custom).stats;
+      const v = C.validateDeck(f, custom, owned).stats;
       info.append(h('span', 'deck-tag', '★ custom deck'), h('span', '', `${v.cards} cards · ${v.units} units · ${v.specials} specials`));
       const premade = btn('Use premade', 'ghost small', () => { delete customDecks[f]; saveDecks(); leaderStep(); });
       info.append(premade);
@@ -692,6 +698,7 @@
       const base = C.validateDeck(f, C.defaultDeckCounts(f)).stats;
       info.append(h('span', '', `Premade deck · ${base.cards} cards · ${base.units} units · ${base.specials} specials`));
     }
+    info.append(h('span', 'found', `🎁 ${foundCount(f)}/${Object.keys(C.UNLOCKS[f]).length} new cards found`));
 
     const middle = [];
     const note = takeNotice();
@@ -759,7 +766,7 @@
 
   // ---------- deck builder ----------
   function deckBuilder(f) {
-    const coll = C.collection(f);
+    const coll = C.collection(f, owned);
     const base = customDecks[f] || C.defaultDeckCounts(f);
     const draft = {};
     Object.keys(coll).forEach((id) => { draft[id] = Math.min(base[id] || 0, coll[id]); });
@@ -804,6 +811,7 @@
       const wrap = h('div', 'btiles');
       defs.forEach((d) => {
         const tile = h('div', 'tile');
+        if (d.rarity) { tile.classList.add('won'); tile.title = `${cap(d.rarity)} card you won`; }
         const face = cardEl({ uid: -1, id: d.id }, undefined, { still: true });
         face.addEventListener('mouseenter', () => { if (!isTouch) showTile(d); });
         face.addEventListener('click', () => showTile(d));
@@ -823,7 +831,7 @@
 
     const save = btn('Save deck', 'primary', () => {
       const counts = countsOut();
-      if (!C.validateDeck(f, counts).ok) return;
+      if (!C.validateDeck(f, counts, owned).ok) return;
       const def = C.defaultDeckCounts(f);
       const same = Object.keys(coll).every((id) => (counts[id] || 0) === (def[id] || 0));
       if (same) delete customDecks[f]; else customDecks[f] = counts;
@@ -845,7 +853,7 @@
     }
 
     function refresh() {
-      const v = C.validateDeck(f, countsOut());
+      const v = C.validateDeck(f, countsOut(), owned);
       const R = C.DECK_RULES;
       sum.replaceChildren(
         chip('Units', `${v.stats.units}`, `/ ${R.minUnits}+`, v.stats.units < R.minUnits),
@@ -873,6 +881,10 @@
 
     const head = h('div', 'step-head');
     head.append(h('span', 'step-crest', C.DECKS[f].crest), h('h2', '', `${C.DECKS[f].name} — deck`));
+    const lockedLeft = Object.keys(C.UNLOCKS[f]).filter((id) => !(owned[id] > 0)).length;
+    grid.prepend(h('p', 'found-note', lockedLeft
+      ? `🎁 ${lockedLeft} more card${lockedLeft === 1 ? '' : 's'} to find: win games with ${C.DECKS[f].name}. Harder opponents drop rarer cards.`
+      : '🎁 You have found every card for this house.'));
     const body = h('div', 'bbody');
     body.append(grid, prev);
     const foot = h('div', 'actions');
@@ -930,6 +942,29 @@
     paint();
   }
 
+  // The spoils of a won game against the computer: decided and saved once per game, shown on the victory screen.
+  function rewardBox() {
+    if (gameReward === undefined) {
+      gameReward = C.rollReward(setup.faction, owned, rivalLevel);
+      if (gameReward) { owned[gameReward] = (owned[gameReward] || 0) + 1; saveOwned(); }
+    }
+    const box = h('div', 'reward');
+    if (!gameReward) {
+      box.append(h('p', 'rtitle', '🎁 Collection complete'), h('p', 'fine', `You have found every card for ${C.DECKS[setup.faction].name}.`));
+      return box;
+    }
+    const d = C.get(gameReward), n = owned[gameReward], max = C.UNLOCKS[setup.faction][gameReward].max;
+    const wrap = h('div', 'rcard');
+    wrap.append(cardEl({ uid: -1, id: d.id }, undefined, { still: true }));
+    const t = h('div', 'txt');
+    t.append(h('p', 'rtitle', `🎁 New card · ${cap(d.rarity)}`), h('h3', '', d.name),
+      h('p', 'fine', n > 1 ? `Copy ${n} of ${max}.` : 'Added to your collection.'),
+      h('p', 'fine', 'Add it to your deck from Edit deck.'));
+    box.classList.add(d.rarity);
+    box.append(wrap, t);
+    return box;
+  }
+
   // Local game: round / game result, with a countdown when auto-play is on.
   function roundOverlay() {
     const lr = state.lastRound;
@@ -951,6 +986,7 @@
     acts.append(go);
     if (over) acts.append(btn('Change house', 'ghost', () => { clearTimeout(nextTimer); factionStep(); }));
     const parts = [h('h1', '', title), h('p', '', `Round ${lr.round}`), score, acts];
+    if (over && state.winner === ME && ctl === LocalController && !tut) parts.splice(3, 0, rewardBox());
     if (tut) {
       const tip = lr.winner === ME ? 'Your opponent loses a life ◆.' : lr.winner === OPP ? 'You lose a life ◆.' : 'A tie: both players lose a life ◆.';
       parts.splice(3, 0, h('p', '', tip));
@@ -1134,6 +1170,7 @@
       names: ['You', opp.name],
       seed,
     });
+    gameReward = undefined;
     resetGameUi();
     render();
     for (let i = 0; i < Math.min(6, state.players[ME].hand.length); i++) sfx('deal', 120 + i * 80);

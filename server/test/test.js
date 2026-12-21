@@ -292,6 +292,20 @@ test('custom decks and leaders pass through to the engine and are validated', as
   } finally { await srv.close(); }
 });
 
+test('a deck with unlocked cards is accepted (unlocks live in the client); another faction\'s unlock is not', async () => {
+  const srv = await startServer();
+  try {
+    const a = await client(srv);
+    const deck = Object.assign(Cards.defaultDeckCounts('north'), { trebuchet: 1, isolde: 1, drummer: 2 });
+    a.send({ type: 'create', name: 'A', faction: 'north', deck });
+    const ja = await a.waitFor('joined');
+    assert.deepStrictEqual(srv.rooms.get(ja.code).seats[0].deck, deck);
+    const b = await client(srv);
+    b.send({ type: 'join', code: ja.code, name: 'B', faction: 'court', deck: Object.assign(Cards.defaultDeckCounts('court'), { trebuchet: 1 }) });
+    await b.waitFor('error');
+  } finally { await srv.close(); }
+});
+
 test('20 seeded full games over the wire: no leaks, both sides agree, ends in gameOver', async () => {
   const srv = await startServer({ rateBurst: 1000, ratePerSec: 1000 });
   const factions = Object.keys(Cards.DECKS);
