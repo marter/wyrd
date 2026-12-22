@@ -776,6 +776,12 @@ button.small { padding: 6px 12px; font-size: 11px; min-height: 32px; }
   .row { --ch: clamp(16px, min(16.5vw, calc((100cqh - 26px) / 6 - 8px)), 80px); }
   #preview:has(.hint-actions) { max-height: 112px; }
 }
+/* Narrow phones (under 350px): the two 44px icon buttons left Pass about 37px, narrower than its own label, so
+   "Pass" spilled out of the button and made the page 3px wider than the screen. Slimmer icon buttons give it room. */
+@media (max-width: 349px) {
+  #controls .ghost { flex-basis: 36px; width: 36px; }
+  #controls button { padding-left: 4px; padding-right: 4px; }
+}
 
 /* Very short screens (phones in landscape). */
 @media (max-height: 520px) and (min-width: 560px) {
