@@ -864,6 +864,16 @@ button.small { padding: 6px 12px; font-size: 11px; min-height: 32px; }
 @media (max-width: 520px) { .howto { flex-wrap: wrap; } .howto-txt { flex: 1 1 60%; } .modal .howto-btn { flex: 1 0 100%; } }
 .helprow { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
 .helprow button { min-height: 40px; }
+.repo-link {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 32px; padding: 6px 12px;
+  font-family: var(--display); font-weight: 700; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; text-decoration: none;
+  color: var(--gold); border: 1px solid var(--gold-lo); border-radius: 8px; background: transparent; touch-action: manipulation;
+  transition: filter .15s, color .15s;
+}
+.repo-link svg { flex: 0 0 auto; display: block; }
+.repo-link:hover { color: var(--gold-hi); filter: brightness(1.08); }
+.repo-link:focus-visible { outline: 2px solid var(--gold-hi); outline-offset: 2px; }
+@media (pointer: coarse), (max-width: 640px) { .repo-link { min-height: 40px; } }
 
 .modal.rules {
   width: min(780px, 100%); height: min(780px, 100%); display: flex; flex-direction: column;
